@@ -1,4 +1,4 @@
-"""Generate all six Vesperwake rigs with Blender, in metres.
+"""Generate the Vesperwake rigs with Blender, in metres.
 Run blender -b -t 2 -P tools/figures/sculpt.py from the project root.
 The palette also encodes surface finish in vertex alpha, read by figure.gd.
 """
@@ -18,7 +18,8 @@ OUT.mkdir(parents=True, exist_ok=True)
 # Colours are sRGB. Asterisks signify luminous stones, pluses signify metal.
 INK, VOID, NIGHT, TEAL, SEA = '181623', '080919', '112338', '125063', '2C9192'
 CUIR, BOOT, WRAP = '6E3522', '382432', 'B9814E'
-FIRE, SUN, OCHRE, LINING = 'FEA51D', 'FFCF4D', 'D8570E', '8C2314'
+FIRE, SUN, OCHRE, LINING = 'DB8210', 'F6C458', 'C75412', '711923'
+CHARCOAL='18202A'
 BRASS, GOLD, GLINT, OLD = '+C98230', '+F4B74B', '+FFE79A', '+94522A'
 AQUA, ICE = '*0BF3E9', '*94FFF8'
 BONE, BONE2, PEARL, IVORY = '+9B897C', '+6C5954', '+FFE8C0', '+DFCAA7'
@@ -35,10 +36,11 @@ def convert(v):
     return (v[0], -v[2], v[1])
 
 def init():
-    global verts, faces, weights, palette, rig, group
+    global verts, faces, weights, palette, rig, group, blends
     bpy.ops.wm.read_factory_settings(use_empty=True)
     random.seed(24)
     verts, faces, weights, palette, rig = [], [], {}, [], {}
+    blends = {}
     bone('Root', (0, 0, 0), None)
 
 def bone(name, pivot, parent='Body'):
@@ -56,6 +58,12 @@ def add(p, color, value=1):
     verts.append(convert(p))
     palette.append(tint(color, value * random.uniform(.94, 1.05)))
     return len(verts)-1
+
+def blend(index, other, influence):
+    """Smooth a membrane or fin across two adjacent joints."""
+    t = max(0.0, min(1.0, influence))
+    if t > 0:
+        blends[index] = (group, other, t*t*(3-2*t))
 
 def connect(rows, wrap=True, close=True):
     n = len(rows[0])
@@ -157,6 +165,9 @@ def save(kind):
     mesh.parent = obj
     for name,idx in weights.items():
         mesh.vertex_groups.new(name=name).add(idx,1,'REPLACE')
+    for index, (base, other, amount) in blends.items():
+        mesh.vertex_groups[base].add([index], 1-amount, 'REPLACE')
+        mesh.vertex_groups[other].add([index], amount, 'REPLACE')
     if kind == 'hero':
         # Bind the hem, embroidery and piping to the same flexible sheet.
         for i in weights['Cloak']:
@@ -173,34 +184,86 @@ def save(kind):
 
 def hood():
     bone('Head',(0,1.34,-.02))
-    # Swept hood. The three overlapping rims follow the eye opening.
-    loft((0,0,0),FIRE,[(1.33,.265,.19,.02),(1.46,.324,.29,-.018),
-        (1.68,.316,.294,-.025),(1.835,.252,.251,.014,-.016),
-        (1.925,.167,.193,.102,-.024),(1.975,.064,.12,.222,-.039),(1.94,.006,.02,.36,-.06)],14)
-    # Open face, canted so the twin lights read from above.
-    x,z,y = X,V((0,-.92,-.392)),V((0,.392,-.92))
-    p = (0,1.576,-.23)
-    def rim(c,a,b,w,h):
-        loft(p,c,[(a,w*.94,h),(b,w*.91,h*.99)],14,x=x,z=z,y=y)
-    rim(OCHRE,-.046,.094,.295,.294)
-    rim(SUN,.094,.121,.276,.288)
-    rim(LINING,.121,.138,.25,.26)
-    rim(VOID,.138,.146,.222,.238)
+    # The overhanging brow and pointed opening protect the face against salt wind.
+    loft((0,0,0),FIRE,[(1.334,.275,.203,.018),(1.465,.312,.234,.034),
+        (1.666,.317,.248,.037),(1.833,.25,.207,.053,-.021),
+        (1.949,.152,.204,.048,-.019),(2.008,.063,.148,.119,-.041),
+        (2.017,.006,.012,.237,-.058)],16)
+    def brow(t, layer, inset=0):
+        radial=1-.17*abs(cos(t))
+        x=.312*radial*sin(t)*layer
+        y=1.615+(.296*cos(t)+.057*max(cos(t),0)**12)*layer
+        radius=min(1,layer*1.16)
+        z=-.361+radius*(.022-.059*cos(t)+.108*abs(sin(t))-.042*max(cos(t),0)**16)+inset
+        return V((x,y,z))
+    # Nested cowl. The veil below the eyes is continuous with the scarf.
+    for a,z,b,w,c in [(1.02,.162,1.033,.04,OCHRE),(1.033,.04,.934,-.015,FIRE),
+                      (.934,-.015,.882,-.02,'#FFCD60'),(.882,-.02,.739,.041,LINING),
+                      (.739,.041,.627,.009,CHARCOAL),(.627,.009,.009,.004,VOID)]:
+        ribbon([[brow(TAU*i/32,f,o) for i in range(33)] for f,o in [(a,z),(b,w)]],c)
     for s in (-1,1):
-        orb((.088*s,1.638,-.366),(.032,.056,.033),AQUA)
-        orb((.088*s,1.651,-.383),(.015,.033,.014),ICE,6,3)
-        cord([(.19*s,1.815,-.245),(.169*s,1.867,-.12),(.137*s,1.916,.016),
-              (.103*s,1.944,.166),(-.036,1.966,.29)],.01,SUN)
-        star((s*.287,1.615,-.178),.026,.063,GLINT)
-    star((0,1.877,-.256),.052,.08,GOLD)
-    star((0,1.875,-.274),.022,.052,SEA)
-    rod((-.043,1.961,.272),(-.068,1.919,.363),.052,BRASS,.026)
-    orb((-.063,1.92,.371),.034,GOLD)
+        rod((.037*s,1.675,-.388),(.141*s,1.714,-.35),.021,AQUA,.013,6)
+        orb((.073*s,1.692,-.378),(.023,.028,.018),ICE,6,3)
+        cord([(.209*s,1.786,-.232),(.169*s,1.87,-.106),(.137*s,1.921,.012),
+              (.089*s,1.967,.106),(-.037,1.993,.227)],.011,SUN)
+        star((s*.283,1.616,-.228),.023,.069,GOLD)
+        for j in range(4):
+            h=1.465+.068*j
+            rod((s*.324,h,-.133),(s*.305,h+.071,-.173),.012,BRASS,.005)
+    for j,col in enumerate([TEAL,NIGHT,CHARCOAL]):
+        p=V((0,1.393+j*.061,-.381-j*.015))
+        # Three overlapping folds bury the lower half of the mask.
+        ribbon([[p+V((.24*u,.061*i+.031*(1-u*u)+.038*u*(1-j),.129*u*u-.006*i))
+                 for u in (-1,-.75,-.43,0,.43,.75,1)] for i in (0,1.44)],col)
+    star((0,1.941,-.425),.027,.058,GOLD)
     for s in [-1,1]:
-        cord([(.197*s,1.526,.193),(.191*s,1.654,.206),(.152*s,1.821,.222),
-              (.073*s,1.891,.249),(-.034,1.927,.297)],.011,SUN)
-    star((0,1.672,.27),.069,.133,OCHRE)
-    star((0,1.673,.29),.036,.081,'~FFCF4D')
+        cord([(.215*s,1.435,.164),(.209*s,1.669,.205),(.166*s,1.814,.226),
+              (.071*s,1.942,.248),(-.038,2.014,.217)],.012,SUN)
+    star((0,1.672,.28),.08,.166,OCHRE)
+    star((0,1.673,.29),.044,.097,'~FFCF4D')
+
+def pennant():
+    # A second lighter stole catches the crosswind above the mantle.
+    p=V((-.375,1.378,.072))
+    bone('Stole',p)
+    bone('StoleTip',p+V((-.147,-.119,.48)),'Stole')
+    select('Stole')
+    for j in [0,1]:
+        rows=[]
+        for i in range(19):
+            t=i/18
+            length=1.391 if j==0 else 1.118
+            width=.08 if j==0 else .052
+            base=p+V((-.212*t-.151*sin(t*3.5+j*.64),-.317*t+.092*sin(t*5.46+j*1.719),t*length))
+            row=[]
+            for k in [-1,-.793,0,.793,1.]:
+                w=width*(1-.22*t)*k
+                angle=.471+1.83*t+j*.993
+                point=base+V((cos(angle)*w,sin(angle)*w-.014*k*k,t**6*(.125*k*k+.066*k)))
+                shade='#FFCD60' if abs(k)==1 else (LINING if j else OCHRE)
+                if i in (13,15): shade=SUN
+                v=add(point,shade)
+                blend(v,'StoleTip',(t-.16)*1.98)
+                row.append(v)
+            rows.append(row)
+        connect(rows,False,False)
+
+
+def fit_mantle():
+    # The silhouette remains recognisable from the tactical camera while the
+    # trimmed torso and hood leave the flowing cloth visible from behind.
+    def fit(v,part):
+        x,y,z=v
+        if part == 'Head':
+            return V((x*.656,1.502+(y-1.339)*.777,z*.676-.062))
+        if part in ['Cloak','Hem','Stole','StoleTip']:
+            return V((x*.974,1.551+(y-1.391)*1.117,z*.961))
+        return V((x*.801,y*1.108,z*.812))
+    for name,(pivot,parent) in rig.items():
+        rig[name]=(fit(pivot,name),parent)
+        for idx in weights[name]:
+            a,b,h=verts[idx]
+            verts[idx]=convert(fit((a,h,-b),name))
 
 def cape():
     # A folded mantle that billows behind the caster, with a sunburst embroidery.
@@ -208,10 +271,10 @@ def cape():
     bone('Hem',(0,.944,.511),'Cloak')
     select('Cloak')
     def sample(u,t,off=0):
-        hem = 1-.26*abs(u+.18)+.068*abs(sin(7*u))
-        x = (.335+t*.202)*u+.15*t*t
-        y = 1.403-.992*t*hem
-        z = .262+.59*t-.195*u*u + (.04+.06*t)*sin(u*9+.28+t) + off
+        hem = 1-.219*abs(u+.149)+.049*abs(sin(7*u))-.052*abs(cos(17*u))*t**4
+        x = (.336+t*.251)*u+.166*t*t+.028*sin(11*t+u*.77)
+        y = 1.403-1.142*t*hem
+        z = .257+.68*t-.169*u*u + (.061+.063*t)*sin(u*11+.28+t) + off
         return V((x,y,z))
     for a,b,c in [(0,.873,OCHRE),(.873,.896,SUN),(.896,.937,LINING),(.937,.98,'#F4B74B'),(.98,1,LINING)]:
         rows=[]
@@ -321,7 +384,16 @@ def hero():
     star((0,1.221,-.331),.097,.146,'~FFE79A')
     star((0,1.221,-.35),.067,.097,TEAL)
     star((0,1.221,-.37),.037,.058,'~0BF3E9')
+    # Embroidered shoulder folds and the knotted end of the stole.
+    for i in range(6):
+        a=i*.211
+        cord([(-.243,1.421,-.091+a*.071),(-.369-a*.046,1.393-a*.119,-.159+a*.308),
+            (-.464-a*.023,1.263,-.063+a*.198)],.016,SUN)
+    orb((-.412,1.349,-.152),(.092,.081,.056),BRASS,7,4)
+    star((-.412,1.35,-.211),.041,.058,AQUA)
     hood()
+    pennant()
+    fit_mantle()
     save('hero')
 
 SIDES = [(-1,'L'),(1,'R')]
@@ -707,8 +779,11 @@ def choir(boss):
     save('bishop' if boss else 'cantor')
 
 if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from beasts import FAUNA
     builders = {'hero': hero, 'thrall': thrall, 'hound': hound, 'warden': warden,
                 'cantor': lambda: choir(False), 'bishop': lambda: choir(True)}
+    builders.update(FAUNA)
     selection = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
     for kind in selection or builders:
         builders[kind]()

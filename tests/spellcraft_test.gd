@@ -14,7 +14,10 @@ func _initialize():
 	var game = Run.new()
 	game.slot(2,18)
 	expect(game.bar==[0,1,2,3],"Locked spell bound early")
-	for id in 24:
+	game.slot(2,24)
+	expect(game.bar==[0,1,2,3],"Missing spring unlock check")
+	game.blessings=range(8)
+	for id in Run.Book.SPELLS.size():
 		game.level=10
 		game.start(1)
 		game.slot(0,id)
@@ -50,17 +53,14 @@ func _initialize():
 	expect(e.hp<90 and game.fields[0].type=="burn","Ignition failed")
 	game.area(p,"water",1,1)
 	expect(game.fields.any(func(f): return f.type=="steam"),"Water should douse fire")
-	game.foes.clear()
-	e=game.spawn("warden",Vector2(6,3.5),0)
-	game.area(Vector2(6,1),"wind",1,4,5.6)
-	expect(e.hp<100 and game.walkable(e.p,.32),"Crushed enemy trapped inside pillar")
-	game.foes.clear()
-	e=game.spawn("warden",Vector2(10,0),0)
-	game.area(Vector2(7,0),"wind",1,4,5.6)
-	expect(e.hp<=0,"Gale must push foes over the edge")
+	_test_knockback(game)
 	game.start(0)
-	game.pos = Vector2(-10,-9)
-	expect(game.guide().y>=-9,"Arrow leads off a corner over water")
+	# A pin on the far jetty requires a detour around open water.
+	game.pin=game.map.hidden.back()
+	var next=game.guide()
+	expect(next!=game.destination() and next!=game.pos,"Guide ignored the headland")
+	for step in 20:
+		expect(game.walkable(game.pos.lerp(next,(step+1)/20.),.3),"Arrow leads off the trail")
 	for i in 6:
 		game.start(i)
 		for h in game.map.hazards:
@@ -96,3 +96,25 @@ func _initialize():
 	expect(game.state()==data and not game.jobs.is_empty(),"Reload lost progression or pending spell")
 	print("Spellcraft | %d checks, %d failed"%[checks,failures])
 	quit(1 if failures else 0)
+
+func _test_knockback(game):
+	game.foes.clear()
+	game.fields.clear()
+	# Approach an actual solid prop from its clearing, then force a collision.
+	var rock=game.map.blocks.front()
+	var center=Vector2(rock.x,rock.z)
+	var inward=center.direction_to(game.map.rooms[game.map.nearest_room(center)])
+	var start=center+inward*(rock.y+1.8)
+	expect(game.walkable(start,.32) and not game.walkable(center),"Missing solid prop")
+	var e=game.spawn("warden",start,0)
+	game.area(start+inward,"wind",1,4,5.6)
+	expect(e.hp>0 and e.hp<100 and game.walkable(e.p,.32),"Crush must hurt but stop at the rock")
+	# Find the southern shoreline, independent of the shape of the coast.
+	var edge=game.map.rooms.front()
+	while game.map.contains(edge):
+		edge+=Vector2.DOWN*.25
+	start=edge+Vector2.UP*1.5
+	expect(game.walkable(start,.32),"Missing ledge for knockback")
+	e=game.spawn("warden",start,0)
+	game.area(start+Vector2.UP,"wind",1,4,5.6)
+	expect(e.hp<=0,"Gale must push foes over the edge")

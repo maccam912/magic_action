@@ -27,11 +27,25 @@ var w
 var h
 var inset = 26.
 var hand
+const VIEWS = ["Adaptive","Overhead","Vista"]
+var banner=""
+var banner_time=0.
+var victory=false
+
+func arrival(label):
+	banner=label
+	banner_time=0.
+	victory=false
+
+func triumph(label):
+	arrival(label)
+	victory=true
 
 func tick(dt):
 	clock += dt
 	age += dt
 	if app.screen=="play":
+		banner_time+=dt
 		for word in popups: word.t+=dt
 		popups = popups.filter(func(word): return word.t<1.12)
 		for toast in toasts: toast.t+=dt
@@ -61,15 +75,23 @@ func _draw():
 	if app.screen in ["title","confirm"] or not app.stage: background()
 	if app.screen=="play": hud()
 	else:
-		if app.screen!="title": draw_rect(Rect2(Vector2.ZERO,size),Color(INK,.74))
+		if app.screen not in ["intro","title"]: draw_rect(Rect2(Vector2.ZERO,size),Color(INK,.74))
 		match app.screen:
 			"title": title()
 			"options": options()
 			"book": book()
 			"pause": pause_view()
+			"map": chart()
+			"intro": opening()
+			"loading":
+				glyph("star",mid-Vector2(0,95),24,GOLD)
+				ring(mid-Vector2(0,95),35,GOLD)
+				txt(Atlas.DISTRICTS[app.loading_chapter][0],mid-Vector2(0,12),48,BONE,0,SERIF)
+				rule(mid+Vector2(0,45),386)
+				txt("Loading district   "+ROMAN[app.loading_chapter],mid+Vector2(0,90),20,SKY)
 			"guide": guide()
 			_: interlude()
-	if age<.28 and not app.opts.quiet:
+	if app.screen!="loading" and age<.28 and not app.opts.quiet:
 		draw_rect(Rect2(Vector2.ZERO,size),Color(INK,.48*(1.-age/.28)))
 
 func line(a,b,c=GOLD,thickness=1.):
@@ -174,12 +196,26 @@ func title():
 	if not hand: button("leave","Quit",offset+Vector2(0,133),326,50)
 	txt("V  "+str(ProjectSettings.get_setting("application/config/version")),Vector2(inset,h-23),15,SKY,-1)
 
+func opening():
+	var story=Atlas.DISTRICTS[run.chapter]
+	var dark=Color("020e17")
+	draw_polygon(PackedVector2Array([Vector2(0,h-327),Vector2(w,h-327),Vector2(w,h-80),Vector2(0,h-80)]),
+		PackedColorArray([Color(dark,0.),Color(dark,0.),Color(dark,.97),Color(dark,.97)]))
+	draw_rect(Rect2(0,h-80,w,80),Color(dark,.97))
+	var p=Vector2(inset+40,h-140)
+	txt("DISTRICT    "+ROMAN[run.chapter]+"    /    VI",p-Vector2(0,61),18,GOLD,-1)
+	txt(story[0],p,51,BONE,-1,SERIF,724)
+	paragraph(story[1],p+Vector2(1,56),22,733,PAPER,-1)
+	var right=Vector2(w-inset-187,h-105)
+	txt(run.objective(),right-Vector2(0,78),20,GOLD,0,SANS,376)
+	button("play","Enter",right,315,58,true,24)
+	button("guide","Field Notes",right+Vector2(0,64),315,48, false,19)
+
 func interlude():
 	var box = Rect2(mid-Vector2(410,224),Vector2(820,448))
 	pane(box)
 	var page = app.screen
 	var story = Atlas.DISTRICTS[run.chapter] if run else []
-	var first = page=="intro"
 	var last = page=="win" and run.chapter==5
 	var top = mid-Vector2(0,167)
 	var head
@@ -196,27 +232,25 @@ func interlude():
 	elif page=="dead":
 		tag="THE TIDE RECEDES"
 		head="Rise again"
-		detail="Return to the last broken seal with full health. Your relics, spells and victories are safe."
+		detail="Return to your last sanctuary with full health. Your relics, spells and victories are safe."
 		action="revive"
 		label="Return"
 	else:
-		tag="DISTRICT   "+ROMAN[run.chapter]+("     /     VI" if first else "    ·    CLEARED")
+		tag="DISTRICT   "+ROMAN[run.chapter]+"    ·    CLEARED"
 		head="The Last Toll" if last else story[0]
-		detail=story[1 if first else 3]
-		action="play" if first else "next"
-		label="Enter" if first else "Higher Tide" if last else "Continue"
+		detail=story[3]
+		action="next"
+		label="Higher Tide" if last else "Continue"
 	txt(tag,top,18,GOLD)
 	txt(head,mid+Vector2(0,-108),44,BONE,0,SERIF,716)
 	rule(mid+Vector2(0,-61),415)
 	paragraph(detail,mid+Vector2(0,-18),24,700)
-	if first:
-		txt(run.objective(),mid+Vector2(0,79),22,TEAL)
-	elif last:
+	if last:
 		txt("Level %d   ·   %d slain   ·   Higher Tide keeps your gear and raises the danger."%[run.level,run.kills],mid+Vector2(0,91),18,TEAL)
 	elif page=="win":
 		txt("Next   ·   "+Atlas.DISTRICTS[run.chapter+1][0],mid+Vector2(0,83),22,TEAL)
 	button(action,label,mid+Vector2(-148,155),272,57,true,23)
-	button("guide" if first else "back" if page=="confirm" else "home","Controls" if first else "Cancel" if page=="confirm" else "Title Screen",mid+Vector2(148,155),272,57)
+	button("back" if page=="confirm" else "home","Cancel" if page=="confirm" else "Title Screen",mid+Vector2(148,155),272,57)
 
 func options():
 	var p = mid-Vector2(452,320)
@@ -226,12 +260,13 @@ func options():
 	var rows = [
 		["Frame limit","fps",[30,60,120],["30 FPS","60 FPS","120 FPS"]],
 		["3D resolution","scale",[.65,.82,1.],["65%","82%","100%"]],
+		["Camera view","view",[0,1,2],VIEWS],
 		["Camera distance","zoom",[.86,1.,1.17],["Near","Medium","Far"]],
 		["Sound","volume",[0,25,50,75,100],["Off","25%","50%","75%","100%"]],
 		["Automatic staff","auto"],["Reduced motion","quiet"],["Show frame rate","counter"]]
 	for i in rows.size():
 		var row=rows[i]
-		var anchor = p+Vector2(64,142+i*61)
+		var anchor = p+Vector2(64,129+i*54)
 		txt(row[0],anchor,21,PAPER,-1)
 		if row.size()==2:
 			button(row[1]+"/toggle","On" if app.opts[row[1]] else "Off",anchor+Vector2(633,0),274,46,app.opts[row[1]],19)
@@ -253,11 +288,12 @@ func guide():
 		["Staff","Fires at nearby foes. With automatic fire off, hold "+("the field." if hand else "left click.")],
 		["Grimoire",("Tap the book" if hand else "Press Tab")+" to change spells and equip relics at any time."],
 		["Surfaces","Water conducts. Oil burns. Ice shatters. Gale throws vessels."],
-		["Seals","Destroy the red crystals, defeat the guardian and enter the arch."],
+		["Seals","Kill the keeper or match its element. Break the crystal to heal."],
+		["Map",("Tap the compass" if hand else "Press M")+" to set a course or travel to a sanctuary."],
 		["Recovery","Health returns after a few seconds without taking a hit."],
-		["Progress","Loot equips by rank. Your journey saves automatically."]]
+		["Camera",("Settings" if hand else "V")+" changes your view. Reduced motion locks it overhead."]]
 	for i in notes.size():
-		var anchor = p+Vector2(63,149+i*51)
+		var anchor = p+Vector2(63,139+i*46)
 		txt(notes[i][0],anchor,20,GOLD,-1,SERIF)
 		txt(notes[i][1],anchor+Vector2(178,0),20,PAPER,-1,SANS,683)
 	button("back","Back",p+Vector2(495,568),240,54,true)
@@ -276,27 +312,151 @@ func pause_view():
 	txt(Atlas.DISTRICTS[run.chapter][0],center-Vector2(0,230),29,BONE,0,SERIF,429)
 	txt(run.objective(),center-Vector2(0,186),21,GOLD)
 	map_view(center+Vector2(0,15),Vector2(390,340))
-	txt("You         Seal         Cache         Arch",center+Vector2(11,240),17,PAPER)
-	for i in 4: diamond(center+Vector2([-136,-72,-2,82][i],240),5,[TEAL,RED,GOLD,BONE][i])
+	button("map","Open map",center+Vector2(0,244),291,52)
 
-func map_view(p,extent):
-	var box=run.map.rects[0]
-	for rect in run.map.rects: box=box.merge(rect)
+var chart_land
+var chart_texture: Texture2D
+
+func chart_relief():
+	if chart_land==run.map: return
+	chart_land=run.map
+	var land=chart_land
+	var paper=Image.create_empty(land.pitch,land.rows,false,Image.FORMAT_RGBA8)
+	for k in land.samples.size():
+		var depth=land.samples[k]
+		if depth < -4.: continue
+		var height=land.elevations[k]
+		var color=Color("1a3842").lerp(Color("739981"),clampf((height+1.)*.086,0.,1.))
+		if fposmod(height,1.05)<.105: color=color.darkened(.20)
+		if depth<1.: color=Color("93ac99")
+		if depth<0: color=Color(SKY,.32*(1.+depth*.25))
+		paper.set_pixel(k%land.pitch,k/land.pitch,color)
+	chart_texture=ImageTexture.create_from_image(paper)
+
+func map_view(p,extent,full=false):
+	chart_relief()
+	var land=run.map
+	var box=land.bounds.grow(-15)
 	var k=minf(extent.x/box.size.x,extent.y/box.size.y)
 	var base=p-box.get_center()*k
-	for rect in run.map.rects:
-		var r=Rect2(base+rect.position*k,rect.size*k)
-		draw_rect(r,Color("254553"))
-		draw_rect(r,Color(SKY,.7),false,1)
-	for barrier in run.map.hazards:
-		if barrier.kind=="gap" and barrier.off:
-			draw_rect(Rect2(base+barrier.bounds.position*k,barrier.bounds.size*k),TEAL)
-		elif not barrier.off: diamond(base+barrier.p*k,4,Color("ec9054"),false)
-	for i in run.seals_left(): diamond(base+run.map.rooms[i]*k,7,RED)
+	draw_texture_rect(chart_texture,Rect2(base+land.bounds.position*k,land.bounds.size*k),false)
+	for path in land.paths:
+		var trail=PackedVector2Array()
+		for point in path: trail.append(base+point*k)
+		draw_polyline(trail,Color(BONE,.62),1.6 if full else 1.,true)
+	if full:
+		land.waypoint(run.pos,land.rooms[app.selected_place])
+		var points=PackedVector2Array()
+		for point in land.chart_route: points.append(base+point*k)
+		if points.size()>1:
+			draw_polyline(points,INK,5.,true)
+			draw_polyline(points,GOLD,2.6,true)
+	for barrier in land.hazards:
+		var mark=base+barrier.p*k
+		if not barrier.off:
+			diamond(mark,5,INK)
+			diamond(mark,5,Color("f19e59"),false)
+	var left=run.seals_left()
+	var selection=app.selected_place if full else run.pin
+	for i in land.rooms.size():
+		var mark=base+land.rooms[i]*k
+		var r=10 if full else 6
+		var color=SKY
+		if i in run.visited: color=BONE
+		if i in land.seals: color=RED if i in left else GOLD
+		if i in land.hidden: color=TEAL
+		draw_circle(mark,r+3,INK)
+		if i in land.hidden:
+			ring(mark,r,color,1.5)
+			glyph("water",mark,.68*r,color)
+		elif i==land.rooms.size()-1:
+			glyph("star",mark,r,BONE)
+		elif i in land.seals:
+			diamond(mark,r,color)
+			diamond(mark,r*.44,INK)
+		else: diamond(mark,r*.72,color,i in run.visited)
+		if i==selection:
+			ring(mark,r+6,GOLD,2)
+			for dir in [Vector2.RIGHT,Vector2.LEFT]:
+				line(mark+dir*(r+6),mark+dir*(r+14),GOLD,2)
+		if full: hot.append([Rect2(mark-Vector2(27,27),Vector2(54,54)),"site/"+str(i)])
 	for d in run.drops: diamond(base+d.p*k,4,GOLD)
-	diamond(base+run.map.exit_pos*k,7,BONE,false)
-	draw_circle(base+run.pos*k,7,TEAL)
-	ring(base+run.pos*k,11,TEAL)
+	var here=base+run.pos*k
+	draw_circle(here,8,INK)
+	draw_circle(here,5,TEAL)
+	ring(here,11,TEAL,1.8)
+	var facing=run.facing*15.
+	draw_colored_polygon(PackedVector2Array([here+facing*1.27,here+facing*.76+facing.orthogonal()*.32,here+facing*.76-facing.orthogonal()*.32]),TEAL)
+
+const FIELD_TIPS=[
+	"Storm crabs resist most attacks while dry. Soak the shell or strike it with lightning.",
+	"A hart lowers its antlers before charging. Step aside and let it run past.",
+	"Water cools a drake’s molten scales. Wind scatters the embers left by its breath.",
+	"Mantas turn pools into traps. Frost or earth can ground the charge.",
+	"Weaver silk catches at your heels. Fire burns it away and wind tears it loose.",
+	"The bishop calls more singers with each toll. Keep moving between his volleys."
+]
+
+func chart():
+	var p=mid-Vector2(576,326)
+	pane(Rect2(p,Vector2(1152,652)))
+	var land=run.map
+	var index=app.selected_place
+	var count=land.hidden.filter(func(i): return run.explored(i)).size()
+	txt(Atlas.DISTRICTS[run.chapter][0],p+Vector2(38,48),33,BONE,-1,SERIF,447)
+	txt("%d / %d places     ·     %d / %d springs"%[run.visited.size(),land.rooms.size(),count,land.hidden.size()],p+Vector2(623,49),19,SKY)
+	button("back","Back",p+Vector2(1037,48),148,49)
+	line(p+Vector2(28,88),p+Vector2(1124,88),BRASS)
+	line(p+Vector2(691,109),p+Vector2(691,622),BRASS)
+	var center=p+Vector2(355,346)
+	for i in range(1,6):
+		ring(center,46*i,Color(SKY,.065))
+	var rose=p+Vector2(94,177)
+	ring(rose,22,Color(BRASS,.84))
+	ring(rose,29,Color(BRASS,.5))
+	for i in 8:
+		var dir=Vector2.UP.rotated(PI*i/4.)
+		line(rose+dir*13,rose+dir*(34 if i%2==0 else 22),GOLD if i==0 else BRASS,1.8)
+	diamond(rose-Vector2(0,23),5,GOLD)
+	txt("N",rose-Vector2(0,48),17,BONE,0,SERIF)
+	map_view(center,Vector2(561,485),true)
+	for i in 4:
+		var r=p+Vector2(103+i*141,607)
+		var mark=r-Vector2(21,0)
+		if i==0: ring(mark,8,TEAL,2.)
+		if i==1: diamond(mark,8,RED)
+		if i==2: glyph("water",mark,9,TEAL)
+		if i==3: glyph("star",mark,9,BONE)
+		txt(["You","Seal","Spring","Arch"][i],r,18,PAPER,-1)
+	var detail=p+Vector2(921,0)
+	var sealed=index in run.seals_left()
+	var spring=index in land.hidden
+	var subtitle="EXPLORED" if index in run.visited else "UNCHARTED"
+	var tip=FIELD_TIPS[run.chapter]
+	if sealed:
+		var ward=run.WARD[run.chapter]
+		subtitle="BOUND SEAL"
+		tip="Slay the tethered keeper or cast "+ward+" on the crystal to break its ward."
+	elif spring and not run.explored(index):
+		subtitle="SLEEPING SPRING"
+		var next=Book.SPRING_START+run.blessings.size()
+		var reward=" and learn "+Book.SPELLS[next][0] if next<Book.SPELLS.size() else ""
+		tip="Step into the spring to gain a relic, add six to your maximum health"+reward+"."
+	elif index==land.rooms.size()-1:
+		subtitle="GOLDEN ARCH"
+		if run.seals_left(): tip="The seals protect "+run.GUARDIANS[run.chapter]+". Break them to open the way."
+	elif index in run.visited and (index==0 or spring or index in land.seals):
+		subtitle="SANCTUARY"
+	txt(subtitle,detail+Vector2(0,136),17,TEAL)
+	txt(land.names[index],detail+Vector2(0,181),31,BONE,0,SERIF,391)
+	txt("%d m    ·    "%roundi(run.pos.distance_to(land.rooms[index]))+("On course" if index==run.pin else "Select a place on the map"),detail+Vector2(0,223),18,SKY)
+	rule(detail+Vector2(0,263),353)
+	paragraph(tip,detail+Vector2(0,302),21,363)
+	txt(run.objective(),detail+Vector2(0,431),19,GOLD,0,SANS,370)
+	button("pin","Clear course" if run.pin==index else "Set course",detail+Vector2(0,499),324,55,true)
+	if run.can_travel(index): button("travel","Travel here",detail+Vector2(0,574),324,55)
+	else:
+		txt("Travel after combat" if subtitle=="SANCTUARY" else "Travel unlocks at secured sanctuaries",detail+Vector2(0,575),18,SKY)
 
 # The same carved marks appear on spell buttons, status pips and relics.
 func glyph(kind,p,r,c):
@@ -340,6 +500,11 @@ func glyph(kind,p,r,c):
 				line(p+Vector2.DOWN*r*.81,p+Vector2.DOWN*r*.81+q,c,pen)
 				line(p+Vector2.UP*r*.53+q,p+Vector2.DOWN*r*.81+q,c,pen)
 			line(p+Vector2.UP*r*.53,p+Vector2.DOWN*r*.81,c,pen)
+		"map":
+			ring(p,r*.91,c,pen*.75)
+			for sign_dir in [-1,1]:
+				var dir=Vector2(.44,-.9)*r*sign_dir
+				draw_colored_polygon(PackedVector2Array([p+dir*1.24,p+dir.orthogonal()*.3,p-dir.orthogonal()*.3]),c if sign_dir>0 else BRASS)
 		"pause":
 			for d in [-1,1]:
 				var a=p+Vector2(.32*d*r,0)
@@ -370,19 +535,21 @@ func book():
 		var data = spells[i]
 		var row = i%8 if spell_tab else i%4
 		var col = i/8 if spell_tab else i/4
-		var r = Rect2(p+Vector2(34+222*col,122+(64 if spell_tab else 126)*row),Vector2(211,56 if spell_tab else 115))
+		var r = Rect2(p+Vector2(26+168*col,122+64*row),Vector2(161,56)) if spell_tab else Rect2(p+Vector2(34+222*col,122+126*row),Vector2(211,115))
 		var active = i in (run.bar if spell_tab else run.gear)
-		var unlocked = run.level>=data[2] if spell_tab else run.loot.has(i)
+		var unlocked = run.learned(i) if spell_tab else run.loot.has(i)
 		var kind = Book.school(i) if spell_tab else data[2]
 		var color = Book.color(kind) if unlocked else Color("5d727d")
 		var center = r.get_center()
 		draw_rect(r,Color("1d4050") if i==selected else PANEL)
 		draw_rect(r,GOLD if i==selected else Color(color,.68 if active else .17),false,1.7)
 		if spell_tab:
-			glyph(kind,center-Vector2(78,0),14,color)
-			txt(data[0],center+Vector2(-51,-8 if not unlocked else 0),19,PAPER if unlocked else SKY,-1,SANS,132)
-			if not unlocked: txt("LV  %d" % data[2],center+Vector2(-51,13),14,SKY,-1)
-			if active: txt(str(run.bar.find(i)+1),center+Vector2(90,0),18,GOLD)
+			glyph(kind,center-Vector2(59,0),12,color)
+			txt(data[0],center+Vector2(-38,-8 if not unlocked else 0),18,PAPER if unlocked else SKY,-1,SANS,94 if active else 112)
+			if not unlocked:
+				var req="LV  %d" % data[2] if i<Book.SPRING_START else "SPRING  %d"%(i-Book.SPRING_START+1)
+				txt(req,center+Vector2(-38,13),14,SKY if i<Book.SPRING_START else TEAL,-1)
+			if active: txt(str(run.bar.find(i)+1),center+Vector2(66,0),17,GOLD)
 		else:
 			glyph(kind,center-Vector2(0,28),16,color)
 			txt(data[0] if unlocked else "Unfound",center+Vector2(0,6),20,BONE if unlocked else SKY)
@@ -409,7 +576,9 @@ func book():
 	rule(info+Vector2(0,355),329)
 	paragraph(entry[3],info+Vector2(0,399),22,368)
 	if spell_tab:
-		if entry[2]>run.level:
+		if not run.learned(selected) and selected>=Book.SPRING_START:
+			txt("Awaken springs    %d / %d"%[run.blessings.size(),selected-Book.SPRING_START+1],info+Vector2(0,548),22,TEAL)
+		elif entry[2]>run.level:
 			txt("Learn at level %d"%entry[2],info+Vector2(0,548),23,GOLD)
 		else:
 			txt("Bind to a spell slot",info+Vector2(0,504),20,SKY)
@@ -441,23 +610,30 @@ func meter(p,width,height,fraction,color):
 	draw_rect(frame.grow(2),Color(GOLD,.56),false,1)
 
 func world_at(p,up):
-	return app.stage.camera.unproject_position(Vector3(p.x,up,p.y))
+	return app.stage.camera.unproject_position(app.stage.at(p,up))
 
 func hud():
 	if run.hurt>.01:
 		draw_rect(Rect2(Vector2.ZERO,size),Color(RED,run.hurt*.65))
 	var boss=null
+	var protected_seal=false
 	for e in run.foes:
 		if run.pos.distance_to(e.p)>14: continue
 		if e.elite: boss=e
-		var center=world_at(e.p,{"bishop":4.1,"warden":3.,"hound":1.6,"seal":3.45}.get(e.kind,2.45)*(1.33 if e.elite and e.kind!="bishop" else 1.))
+		var center=world_at(e.p,{"bishop":4.1,"warden":3.,"hound":1.6,"seal":3.45,"crab":1.66,"hart":2.91,"drake":2.37,"manta":2.41,"weaver":2.12}.get(e.kind,2.45)*(1.33 if e.elite and e.kind!="bishop" else 1.))
 		if e.kind=="seal" or e.hp<e.max or e.awake:
 			var length=88 if e.kind=="seal" else 56
 			if not e.elite: meter(center-Vector2(length*.5,0),length,5,e.hp/e.max,RED if e.kind!="seal" else GOLD)
 		if run.focus==e.id and run.focus_time>0: diamond(center+Vector2(0,-16),7,TEAL)
-		if e.kind=="seal": diamond(center+Vector2(0,-18),9,RED)
+		if e.kind=="seal": diamond(center-Vector2(59,0),9,RED)
+		if e.guard>=0:
+			var ward=run.WARD[run.chapter]
+			var symbol=center+Vector2(60,0)
+			draw_circle(symbol,15,INK)
+			glyph(ward,symbol,10,Book.color(ward))
+			protected_seal=true
 		if e.elite: continue
-		var dx=0
+		var dx=42 if e.kind=="seal" else 0
 		for s in ["wet","ice","burn","root","weak"]:
 			if e[s]<=0: continue
 			var kind={"wet":"water","ice":"ice","burn":"fire","root":"nature","weak":"void"}[s]
@@ -470,17 +646,17 @@ func hud():
 		ring(mark,19,TEAL,2)
 		diamond(mark,7,TEAL)
 	var aim=run.guide()
-	var intermediate = run.map.nearest_room(run.pos)==run.map.nearest_room(aim) and run.room not in run.seals_left() and run.room!=run.map.rooms.size()-1
-	if aim.distance_to(run.pos)>(2.3 if intermediate else 8.0):
-		var off = world_at(aim,0)-mid
-		if off.dot(aim-run.pos)<0: off=(aim-run.pos)*50.
-		var vec=off.normalized()
-		var ratio=minf((mid.x-145.)/maxf(1,absf(off.x)),(mid.y-154.)/maxf(1,absf(off.y)))
-		var mark = mid+off*minf(1.,ratio)
-		var across = vec.orthogonal()*10.
-		draw_circle(mark,19,Color(INK,.85))
-		ring(mark,19,BRASS)
-		draw_colored_polygon(PackedVector2Array([mark+vec*13.,mark-vec*9.+across,mark-vec*5.,mark-vec*9.-across]),GOLD)
+	var intermediate = aim.distance_squared_to(run.destination())>1.
+	if aim.distance_to(run.pos)>(2.3 if intermediate or run.pin>=0 else 8.0) and not run.in_danger:
+		var dir=run.pos.direction_to(aim)
+		var anchor=world_at(run.pos,.35)
+		var vec=Vector2(dir.x,dir.y*.75).normalized()
+		var mark=anchor+vec*minf(147.,maxf(64.,(h-174.-anchor.y)/maxf(vec.y,.01)))
+		var across=vec.orthogonal()*9.
+		var tint=TEAL if run.pin>=0 else GOLD
+		draw_circle(mark,17,Color(INK,.77))
+		ring(mark,17,Color(tint,.68))
+		draw_colored_polygon(PackedVector2Array([mark+vec*12.,mark-vec*8.+across,mark-vec*4.,mark-vec*8.-across]),tint)
 	var left = Vector2(inset+36,55)
 	strip(left+Vector2(131,0),305,71)
 	meter(left+Vector2(32,-17),224,17,run.hp/run.max_hp(),Color("c74842"))
@@ -494,18 +670,27 @@ func hud():
 	if app.opts.counter: txt("%d FPS"%Engine.get_frames_per_second(),left+Vector2(-22,56),19,TEAL,-1)
 	var top = Vector2(mid.x,51)
 	strip(top,456,71)
-	txt(ROMAN[run.chapter]+"    ·    "+Atlas.DISTRICTS[run.chapter][0],top-Vector2(0,16),20,GOLD,0,SERIF)
-	txt(run.objective(),top+Vector2(0,13),22,BONE,0,SANS,420)
+	var location = banner if banner and not victory and banner_time<4. else Atlas.DISTRICTS[run.chapter][0]
+	txt(ROMAN[run.chapter]+"    ·    "+location,top-Vector2(0,16),20,GOLD,0,SERIF,427)
+	txt(("To "+run.map.names[run.pin]) if run.pin>=0 else run.objective(),top+Vector2(0,13),22,BONE,0,SANS,420)
 	if boss and not run.seals_left():
 		meter(top+Vector2(-192,45),384,9,boss.hp/boss.max,RED)
-	for j in 2:
-		var center=Vector2(w-inset-38-(1-j)*85,55)
+	for j in 3:
+		var center=Vector2(w-inset-38-(2-j)*85,55)
 		draw_circle(center,34,Color(INK,.93))
 		ring(center,34,GOLD,1.5)
-		glyph("book" if j==0 else "pause",center,16,BONE)
-		if not hand: txt("Tab" if j==0 else "Esc",center+Vector2(0,45),16,PAPER)
-		hot.append([Rect2(center-Vector2(38,38),Vector2(76,76)),"book" if j==0 else "pause"])
+		glyph(["map","book","pause"][j],center,16,BONE)
+		if not hand: txt(["M","Tab","Esc"][j],center+Vector2(0,45),16,PAPER)
+		hot.append([Rect2(center-Vector2(38,38),Vector2(76,76)),["map","book","pause"][j]])
+	if victory and banner_time<3.5:
+		var alpha=minf(1.,minf(banner_time*3.,(3.5-banner_time)*1.6))
+		var point=Vector2(mid.x,163)
+		txt("GUARDIAN FALLEN",point-Vector2(0,30),17,Color(GOLD,alpha))
+		txt(banner,point,32,Color(BONE,alpha),0,SERIF,477)
+		rule(point+Vector2(0,28),267,Color(GOLD,alpha))
 	var hint=""
+	if protected_seal: hint="Ward   ·   Slay the keeper or cast "+run.WARD[run.chapter]
+	if run.slowed>0: hint="Snared   ·   Fire or wind clears webs"
 	for obstacle in run.map.hazards:
 		if not obstacle.off and run.pos.distance_to(obstacle.p)<5.5:
 			hint={"gap":"Broken span    ·    Blink or build a bridge","briar":"Briars    ·    They look dry","flame":"Flame curtain    ·    Douse or evade"}[obstacle.kind]
@@ -517,7 +702,7 @@ func hud():
 	if hint:
 		var hint_at = Vector2(mid.x,h-170 if not hand else h-53)
 		strip(hint_at,467,38)
-		txt(hint,hint_at,19,BONE)
+		txt(hint,hint_at,19,BONE,0,SANS,450)
 	if hand:
 		var origin = app.origin if app.stick_id>=0 else Vector2(inset+107,h-133)
 		draw_circle(origin,84,Color(INK,.36))
@@ -538,9 +723,9 @@ func hud():
 		txt(popup.s,p,21,Color(popup.c,opacity),0,SERIF)
 	for i in toasts.size():
 		var t=toasts[i]
-		var point=Vector2(mid.x,132+i*45)
-		strip(point,416,39)
-		txt(t.s,point,20,BONE,0,SANS,395)
+		var point=Vector2(inset+167,148+i*42)
+		strip(point,340,37)
+		txt(t.s,point,19,BONE,0,SANS,326)
 
 func cast_button(p,r,i):
 	var id=run.bar[i] if i<4 else -1

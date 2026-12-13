@@ -26,6 +26,15 @@ func _run() -> void:
 	for player in [sound._tide, sound._pulse, sound._harbor]:
 		_expect(player.stream.loop and player.playing, "Background layer did not start looping")
 		_check_decoding(player.stream.resource_path, player.stream)
+	for i in range(1,Sound.REGIONS.size()):
+		sound.region(i)
+		sound._process(0.8)
+		_expect(sound._harbor.playing and sound._harbor.stream.loop,"Missing regional ambience")
+		_expect(sound._previous.playing and sound._previous.volume_linear>0.0,"Missing crossfade")
+		_check_decoding(Sound.REGIONS[i],sound._harbor.stream)
+		sound._process(1.0)
+		await process_frame
+		_expect(sound.get_child_count()==count,"Ambience players leaked across regions")
 	_expect(is_equal_approx(sound._tide.stream.get_length(), sound._pulse.stream.get_length()),
 			"The two musical stems have different lengths")
 	sound._process(1.0)
@@ -41,7 +50,7 @@ func _run() -> void:
 		if voice.playing:
 			_expect(voice.volume_linear < 0.001, "Mute missed an active voice")
 	sound.free()
-	print("Audio | %d effects | 3 loops | %d failures" % [Sound.CUES.size(), failures])
+	print("Audio | %d effects | 8 loops | %d failures" % [Sound.CUES.size(), failures])
 	quit(1 if failures else 0)
 
 

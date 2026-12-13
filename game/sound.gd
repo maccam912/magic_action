@@ -2,11 +2,15 @@ extends Node
 ## The musical beds share a 96-second loop. Raising the drum stem in combat
 ## keeps the beat intact even if the player briefly pauses or opens a menu.
 
-const CUES := [
+const REGIONS := ["harbor","orchard","kiln","cavern","glass","summit"]
+const BEASTS := ["crab","hart","drake","manta","weaver"]
+const CUES := BEASTS + [
+	"stride",
 	"fire", "lightning", "ice", "water", "wind", "void", "earth", "nature",
 	"blink", "hurt", "enemy", "kill", "loot", "level", "win", "ui", "star", "bell",
 ]
 const GAINS := {
+	"stride": 0.12, "crab": 0.39, "hart": 0.38, "drake": 0.39, "manta": 0.41, "weaver": 0.41,
 	"blink": 0.50, "enemy": 0.35, "hurt": 0.55, "kill": 0.39, "loot": 0.38,
 	"level": 0.56, "win": 0.62, "ui": 0.28, "star": 0.24, "bell": 0.52,
 }
@@ -20,6 +24,9 @@ var _master := 1.0
 var _tide: AudioStreamPlayer
 var _pulse: AudioStreamPlayer
 var _harbor: AudioStreamPlayer
+var _region := 0
+var _previous: AudioStreamPlayer
+var _blend := 1.0
 var _intro := 0.0
 var _intensity := 0.0
 var _fight_left := 0.0
@@ -54,6 +61,19 @@ func _layer(track: String) -> AudioStreamPlayer:
 	return player
 
 
+func region(index: int) -> void:
+	if index == _region:
+		return
+	_region = index
+	if _previous:
+		_previous.stop()
+		_previous.queue_free()
+	_previous = _harbor
+	_harbor = _layer(REGIONS[index])
+	_harbor.play()
+	_blend = 0.0
+
+
 func volume(value: float) -> void:
 	_master = clampf(value, 0.0, 1.0)
 	for voice in _voices:
@@ -67,6 +87,11 @@ func _process(delta: float) -> void:
 	if _tide == null:
 		return
 	_intro = minf(_intro + delta, 1.0)
+	_blend = minf(_blend + delta * 0.67, 1.0)
+	if _previous and _blend >= 1.0:
+		_previous.stop()
+		_previous.queue_free()
+		_previous = null
 	_victory_left = maxf(_victory_left - delta, 0.0)
 	_fight_left = maxf(_fight_left - delta, 0.0)
 	if _fight_left > 0.0:
@@ -81,7 +106,9 @@ func _mix() -> void:
 	var score := bed * (1.0 - minf(_victory_left, 1.0) * 0.76)
 	_tide.volume_linear = score * 0.29
 	_pulse.volume_linear = score * _intensity * 0.32
-	_harbor.volume_linear = bed * 0.19
+	_harbor.volume_linear = bed * 0.21 * _blend
+	if _previous:
+		_previous.volume_linear = bed * 0.21 * (1.0 - _blend)
 
 
 func play(cue: String) -> void:
@@ -90,13 +117,13 @@ func play(cue: String) -> void:
 	if cue == "win":
 		_victory_left = 5.4
 		_fight_left = 0.0
-	elif cue in ["enemy", "hurt", "kill", "star"]:
+	elif cue in BEASTS or cue in ["enemy", "hurt", "kill", "star"]:
 		_fight_left = 4.5
 	if _master <= 0.001:
 		return
 	# Merge simultaneous deaths and overlaps so area spells cannot stack peaks.
 	var now := Time.get_ticks_msec()
-	var cooldown := 145 if cue in ["kill", "enemy", "hurt"] else 65
+	var cooldown := 145 if cue in BEASTS or cue in ["kill", "enemy", "hurt"] else 65
 	if now - int(_last_played.get(cue, -1000)) < cooldown:
 		return
 	_last_played[cue] = now

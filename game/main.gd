@@ -12,7 +12,7 @@ var sound
 var ui
 var screen = "title"
 var previous = "title"
-var opts = {"fps":60,"volume":75,"quiet":false,"scale":1.0,"auto":true,"zoom":1.0,"counter":false}
+var opts = {"fps":60,"volume":75,"quiet":false,"scale":1.0,"auto":true,"zoom":1.0,"counter":false,"view":0}
 var saved = {}
 var touch = false
 var stick_id = -1
@@ -22,12 +22,14 @@ var holds = {}
 var moving_to = Vector2.INF
 var book_tab = 0
 var selected = 0
+var selected_place = 0
 var relic = -1
 var save_time = 0.0
 var stick_time = 0
 var dragged = false
 var practice = false
 var active = false
+var loading_chapter = 0
 
 func _ready():
 	touch = OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
@@ -58,10 +60,21 @@ func _ready():
 	active = true
 
 func valid(state):
-	if not state is Dictionary or state.get("schema",0)!=1 or not state.has("hazards"): return false
+	if not state is Dictionary or state.get("schema",0) not in [1,2] or not state.has("hazards"): return false
 	for key in Session.SAVED:
 		if not state.has(key): return false
-	return state.chapter in range(6) and state.bar.size()==4 and state.cooldown.size()==24
+	if state.chapter not in range(6) or state.bar.size()!=4: return false
+	var count=24 if state.schema==1 else Session.Book.SPELLS.size()
+	if state.cooldown.size()!=count: return false
+	for spell in state.bar:
+		if spell not in range(count): return false
+	if state.schema==2:
+		for key in ["visited","blessings","pin","slowed"]:
+			if not state.has(key): return false
+		var plan = Session.Atlas.PLANS[state.chapter]
+		if state.pin not in range(-1,plan[0].size()): return false
+		if state.hazards.size()!=plan[1].filter(func(link): return link.size()==5).size(): return false
+	return true
 
 func apply_settings():
 	Engine.max_fps = opts.fps
@@ -70,6 +83,7 @@ func apply_settings():
 	if stage:
 		stage.quiet = opts.quiet
 		stage.zoom = opts.zoom
+		stage.view_mode = opts.view
 
 func remember():
 	apply_settings()
@@ -103,13 +117,17 @@ func start_game(resume = false):
 	run = Session.new()
 	if resume: run.restore(saved)
 	run.sound.connect(sound.play)
+	run.discover.connect(ui.arrival)
+	run.victory.connect(ui.triumph)
 	run.words.connect(ui.words)
 	run.notice.connect(ui.notify)
 	run.checkpoint.connect(_checkpoint)
 	load_stage()
 	if run.hp<=0: open("dead")
 	elif run.won: open("win")
-	elif resume: open("play")
+	elif resume:
+		open("play")
+		if run.legacy: ui.notify("New coastlines   ·   Journey restored")
 	else: open("intro")
 	save_game()
 
@@ -123,10 +141,21 @@ func load_stage():
 		stage.queue_free()
 	stage = Stage.new()
 	add_child(stage)
-	stage.build(run)
 	apply_settings()
+	stage.build(run)
+	sound.region(run.chapter)
+	ui.banner = ""
 	ui.popups.clear()
 	ui.toasts.clear()
+
+func relocate():
+	stage.eye = run.pos
+	stage.eye_height = run.map.height(run.pos)
+	stage.threat_linger = 0.
+	stage.tick(0.)
+	ui.popups.clear()
+	open("play")
+	save_game()
 
 func open(page):
 	screen = page
@@ -152,7 +181,7 @@ func back():
 		"play": open("pause")
 		"pause": open("play")
 		"intro","win","dead": command("home")
-		"options","book","guide": open(previous)
+		"options","book","guide","map": open(previous)
 		"confirm": open("title")
 
 func command(id:String):
@@ -172,8 +201,10 @@ func command(id:String):
 		"resume": start_game(true)
 		"leave": quit_game()
 		"pause","play": open(id)
-		"options","book","guide":
+		"options","book","guide","map":
 			previous = screen
+			if id=="map":
+				selected_place=run.map.nearest_room(run.destination())
 			if id=="book":
 				book_tab = 0
 				selected = run.bar[0]
@@ -194,12 +225,24 @@ func command(id:String):
 				stage.queue_free()
 				stage = null
 			run = null
+			sound.region(0)
+			ui.chart_land=null
 			open("title")
 		"revive":
 			run.revive()
-			stage.eye = run.pos
+			relocate()
+		"view":
+			opts.view=(opts.view+1)%3
+			remember()
+			ui.notify("Camera   ·   "+ui.VIEWS[opts.view] if not opts.quiet else "Reduced motion keeps the overhead view")
+		"pin":
+			run.pin=-1 if run.pin==selected_place else selected_place
 			open("play")
 			save_game()
+		"travel":
+			if run.can_travel(selected_place):
+				run.travel(selected_place)
+				relocate()
 		"spells": book_tab = 0
 		"loot":
 			book_tab = 1
@@ -216,7 +259,8 @@ func command(id:String):
 				"slot":
 					run.slot(int(value),selected)
 					save_game()
-				"fps","volume": opts[key]=int(value)
+				"site": selected_place=int(value)
+				"fps","volume","view": opts[key]=int(value)
 				"zoom","scale": opts[key]=float(value)
 				"quiet","auto","counter": opts[key]=not opts[key]
 			if key in opts: remember()
@@ -232,17 +276,27 @@ func move_vector():
 	return Vector2.ZERO
 
 func project_point(p):
-	var ray = stage.camera.project_ray_origin(p)
-	var dir = stage.camera.project_ray_normal(p)
-	var point = ray+dir*(-ray.y/dir.y)
-	return Vector2(point.x,point.z)
+	return stage.ground_point(p)
+
+# Give the input immediate visual feedback before generating a new island.
+# Commands used by the simulation and gallery can still run synchronously.
+func activate(action:String):
+	if screen=="loading": return
+	if action in ["resume","begin","next"] or (action=="new" and not saved):
+		loading_chapter=0
+		if action=="resume": loading_chapter=saved.chapter
+		if action=="next": loading_chapter=(run.chapter+1)%6
+		open("loading")
+		await get_tree().process_frame
+		await get_tree().process_frame
+	command(action)
 
 func press(index,p):
 	if not ui.hot: return
 	var action = ui.hit(p)
 	if action:
 		if action.begins_with("cast"): holds[index] = action
-		command(action)
+		activate(action)
 		return
 	if screen!="play": return
 	if index>=0 and p.x<ui.size.x*.43 and stick_id<0:
@@ -293,13 +347,18 @@ func _input(event):
 				command("book")
 				if key==KEY_I: command("loot")
 			return
+		if key==KEY_M and screen in ["play","map","pause"]:
+			if screen=="map": back()
+			else: command("map")
+			return
 		if key==KEY_ENTER:
 			var action = {"title":"resume" if saved else "new","intro":"play","win":"next","pause":"play","dead":"revive"}.get(screen,"")
-			command(action)
+			activate(action)
 			return
 		if screen!="play": return
 		if key in [KEY_SPACE,KEY_SHIFT]: command("blink")
-		if key in [KEY_P,KEY_M]: command("pause")
+		if key==KEY_P: command("pause")
+		if key==KEY_V: command("view")
 		var keys = [KEY_1,KEY_2,KEY_3,KEY_4,KEY_Q,KEY_E,KEY_R,KEY_F]
 		if key in keys:
 			var action = "cast"+str(keys.find(key)%4)
@@ -321,7 +380,9 @@ func _process(dt):
 		elif run.hp<=0: open("dead")
 		save_time += dt
 		if save_time>8.: save_game()
-	ui.tick(dt)
+	elif screen=="intro":
+		stage.hero.animate(minf(dt,.1),false,0.,0.)
+	ui.tick(minf(.1,dt))
 
 func _notification(what):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST: quit_game()

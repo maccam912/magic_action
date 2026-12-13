@@ -5,10 +5,12 @@ const HUES = {
 	"fire":"ff773b","water":"46c7fc","lightning":"c4a1ff","wind":"74ffe1",
 	"ice":"a6eeff","earth":"ffc56b","nature":"9ce96e","void":"f593d9",
 	"star":"ffeda3","blink":"72ffe7","warning":"ff4858","oil":"c87c40",
-	"steam":"bde5e3","heal":"87ffad","burn":"ff622b","frost":"82deff"
+	"steam":"bde5e3","heal":"87ffad","burn":"ff622b","frost":"82deff",
+	"embers":"ff5830","surge":"b170ff","web":"ead5d4","thorn":"b26d50"
 }
-# Name, seconds to recharge, level learned, description. Columns are the three
+# Name, seconds to recharge, level learned, description. Columns are the four
 # spells per school. Slots hold indices so save files keep custom loadouts.
+const SPRING_START = 24
 const SPELLS = [
 	["Cinder",2.8,1,"Burst into flame. Ignites oil and briars. Steam blinds the soaked."],
 	["Raincall",4.2,1,"Drench a wide area. Douses flame. Wet foes conduct lightning."],
@@ -34,6 +36,15 @@ const SPELLS = [
 	["Cataclysm",6.4,8,"Three expanding seismic shocks shatter ice and stagger foes."],
 	["Nightshade",5.4,9,"Sow volatile spores. They bloom in three poisonous bursts."],
 	["Eclipse",7.5,9,"Rend the sky. Executes wounded foes and weakens the strong."],
+	# The last column unlocks in order of discovery, regardless of route.
+	["Wildfire",5.6,0,"Ignite your target. Up to five nearby foes already burning erupt in a chain of explosions."],
+	["Riptide",5.0,0,"Draw a crowd into a deep pool. Pull them off high ground or set up a lightning strike."],
+	["Ley Storm",6.8,0,"Strike your target and every nearby pool. Drain hostile currents and shock anyone standing in water."],
+	["Reversal",5.4,0,"Send hostile missiles back into the fray. Each shot adds damage to a gust at your target."],
+	["Ice Road",5.3,0,"Lay down a road of frost. Chill foes, then freeze them as the ice splinters back toward you."],
+	["Bulwark",6.4,0,"Hurl foes into walls or over cliffs. Gain a shield for each nearby enemy caught in the quake."],
+	["Reclaim",7.0,0,"Turn hostile ground into healing gardens. Each patch cleansed restores health and entangles foes."],
+	["Borrowed Time",9.5,0,"Weaken nearby enemies and interrupt their attacks. Refill your other bound spells and Blink."],
 ]
 const LOOT = [
 	["Censer of Crows",0,"fire","Fire leaves a second explosion."],

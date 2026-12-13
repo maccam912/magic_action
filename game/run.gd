@@ -3,6 +3,11 @@ extends RefCounted
 const Atlas = preload("res://game/atlas.gd")
 const Book = preload("res://game/grimoire.gd")
 const GUARDIANS = ["Keeper of Chains","The Thorn Bride","Cinder Saint","Precentor of Salt","The Empty Knight","The Drowned Bishop"]
+const WILD = ["crab","hart","drake","manta","weaver","bishop"]
+const WARD = ["lightning","fire","water","ice","earth","void"]
+const COUNTERS = {
+	"embers":["water","ice","wind"],"web":["fire","wind"],"surge":["earth","ice"],"thorn":["fire","void"]
+}
 const STATS = {
 	# HP, walking speed, reach, damage, windup, interval
 	"thrall":[51,2.7,1.8,13,0.62,1.15],
@@ -10,13 +15,29 @@ const STATS = {
 	"cantor":[49,2.0,8.0,12,0.78,1.75],
 	"warden":[138,1.85,3.1,24,1.05,1.9],
 	"bishop":[1860,2.3,9.0,26,1.15,1.45],
-	"seal":[116,0,0,0,0,0],
+	"seal":[134,0,0,0,0,0],
+	"crab":[104,2.95,3.4,18,.88,1.4],
+	"hart":[95,3.55,9.1,19,.95,2.1],
+	"drake":[112,2.7,8.4,17,1.15,2.15],
+	"manta":[86,3.05,9.4,16,.85,1.85],
+	"weaver":[95,3.35,8.5,16,.76,2.0],
 }
 signal effect(style, source, target, element, radius, seconds)
 signal words(at, message, element)
 signal sound(cue)
 signal notice(message)
 signal checkpoint
+signal discover(location)
+signal victory(label)
+var visited=[]
+var blessings=[]
+var pin=-1
+var goal_id=-1
+var slowed=0.
+var stride=0.
+var trail=0.
+var in_danger=false
+var legacy=false
 
 var map
 var chapter = 0
@@ -65,6 +86,7 @@ func _init(index = 0):
 
 func start(index: int):
 	chapter = index
+	legacy=false
 	map = Atlas.new(index)
 	for a in [foes,fields,missiles,drops,jobs,jars]: a.clear()
 	uid = 0
@@ -81,44 +103,84 @@ func start(index: int):
 	last_reaction = -1.0
 	last_kill = -1.0
 	room = 0
+	visited=[0]
+	pin=-1
+	goal_id=-1
+	trail=0.
+	in_danger=false
 	refresh()
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 9204 + chapter*71 + cycle
-	var patterns = [["thrall","thrall","cantor","hound","warden","cantor","thrall"],
-		["hound","cantor","hound","thrall","warden","thrall","cantor"],
-		["warden","thrall","cantor","thrall","hound","warden","hound"]]
+	# Each region has a native creature, a visiting species and human remnants.
+	var visitor=["hound","crab","hart","drake","manta","weaver"][chapter]
+	var native=WILD[chapter]
 	for i in map.rooms.size():
-		var c = map.rooms[i]
-		var last = i == map.rooms.size()-1
-		var sealed_room = i in map.seals
-		if sealed_room: spawn("seal",c + Vector2(0,-2),i)
-		var count = 3 + chapter/2 + (1 if sealed_room else 0)
-		if i == 0: count = 2 + chapter/2
-		if last: count = 2 if chapter == 5 else 3+chapter/2
-		var pattern = patterns[(i+chapter)%3]
+		var c=map.rooms[i]
+		var last=i==map.rooms.size()-1
+		var sealed_room=i in map.seals
+		var sanctuary=i in map.hidden
+		var pack=[]
+		if last:
+			var e=spawn(native,c+Vector2(0,-2),i)
+			e.elite=true
+			e.max=[645.,1030.,1550.,2100.,2750.,5140.][chapter]*(1.+.9*cycle)
+			e.hp=e.max
+			pack=["thrall","cantor"] if chapter<3 else ["hound","hound","cantor"]
+		elif i==0:
+			pack=[]
+		elif sealed_room:
+			var seal=spawn("seal",c+Vector2(0,-2),i)
+			var keeper=spawn(native if chapter<5 else visitor,c+Vector2(-2,1.8),i)
+			keeper.keeper=true
+			keeper.max*=1.3
+			keeper.hp=keeper.max
+			seal.guard=keeper.id
+			pack=[visitor,"cantor","thrall"]
+			if chapter>1: pack.append("warden")
+			if chapter>3: pack.append("hound")
+		elif sanctuary:
+			pack=["warden",visitor] if chapter<5 else ["weaver","drake"]
+		else:
+			pack=[[visitor,"hound","hound"],["cantor","thrall","warden"],["thrall",visitor,"cantor"]][(i+chapter)%3]
+			if i%3!=0 and chapter<5: pack.append(native)
+		var spin=rng.randf_range(0.,TAU)
+		for j in pack.size():
+			var radius=rng.randf_range(3.4,6.8)
+			var loc=c+Vector2.RIGHT.rotated(spin+j*TAU/pack.size())*radius
+			spawn(pack[j],loc,i)
+		if i:
+			var wet=(i+chapter)%2==0
+			field(c+Vector2.RIGHT.rotated(spin)*2.3,"water" if wet else "oil",rng.randf_range(2.5,4.3),-1)
+			if sealed_room or last:
+				field(c+Vector2.LEFT.rotated(spin)*5.5,"oil" if wet else "water",2.45,-1)
+				jars.append({"id":next_id(),"p":c+Vector2(-3 if i%2 else 3,4.5),"type":["fire","nature","fire","water","ice","lightning"][chapter],"v":Vector2.ZERO,"travel":0.})
+		if i and not last and not sealed_room and not sanctuary:
+			drop(c+Vector2(0,1),true,rng.randi_range(0,11))
+	# Roaming packs hold sections of trail. Others are deliberately quiet.
+	for i in map.paths.size():
+		var path=map.paths[i]
+		var barrier=map.links[i]
+		var first=i==0 and chapter==0
+		var count=2 if first or (i+chapter)%3 else 3
+		if i%4==3 and not first: continue
+		var t=.35 if i%2==0 else .68
+		var point=path[roundi((path.size()-1)*t)]
+		var dir=path[0].direction_to(path[-1])
+		if i==0: point=path[6]
 		for j in count:
-			var point = [Vector2(-2,-1),Vector2(2,-3),Vector2(3,2),Vector2(-4,2),Vector2(-3,-4),Vector2(4,-5),Vector2(0,5)][j]
-			var kind = pattern[j]
-			if i == 0 and chapter == 0: kind = "thrall"
-			if last and j == 0: kind = ["warden","cantor","warden","cantor","warden","bishop"][chapter]
-			var e = spawn(kind, c+point, i)
-			if last and j == 0:
-				e.elite = true
-				if chapter < 5:
-					e.max = (440 + chapter*365.0)*(1.0+0.85*cycle)
-					e.hp = e.max
-		var wet = (i+chapter)%2 == 0
-		field(c+Vector2(1,-1), "water" if wet else "oil", 3.2, -1)
-		if i > 0: field(c+Vector2(-5,1), "oil" if wet else "water", 2.25,-1)
-		if sealed_room or last:
-			# Each vessel can be dragged, blown into a group or hit by enemy shots.
-			var liquid = ["fire","nature","fire","water","ice","lightning"][chapter]
-			var offset = Vector2(-3 if i%2 else 3,4.5)
-			jars.append({"id":next_id(),"p":c+offset,"type":liquid,"v":Vector2.ZERO,"travel":0.0})
-		if i and not last and not sealed_room:
-			drop(c+Vector2(0,1), true, rng.randi_range(0,11))
+			var kind=[visitor,"thrall","hound","cantor","warden"][(i+j+chapter)%5]
+			if first: kind="crab" if j==1 else "thrall"
+			elif j==0 and i%2==0 and chapter<5: kind=native
+			var at=point+dir.orthogonal()*(j-1)*1.65
+			if not walkable(at,.45): at=point
+			if not walkable(at,.45): continue
+			var e=spawn(kind,at,barrier[0])
+			e.patrol=dir
+		if i%3==0: field(point,"water" if chapter!=2 else "oil",2.7,-1)
 
 func refresh():
+	slowed=0.
+	stride=0.
 	manual = Vector2.INF
 	focus = -1
 	focus_time = 0.
@@ -143,7 +205,8 @@ func spawn(kind: String, p: Vector2, origin: int):
 	var e = {"id":next_id(),"kind":kind,"p":p,"room":origin,"hp":health,"max":health,
 		"dir":Vector2.DOWN,"walk":false,"hurt":0.0,"cd":0.5,"cast":0.0,"windup":0.0,
 		"aim":p,"root":0.0,"cold":0.0,"ice":0.0,"wet":0.0,"burn":0.0,"stun":0.0,
-		"blind":0.0,"awake":false,"elite":false,"phase":0,"count":0,"tick":0.0,"weak":0.0}
+		"blind":0.0,"awake":false,"elite":false,"phase":0,"count":0,"tick":0.0,"weak":0.0,
+		"base":p,"patrol":Vector2.ZERO,"guard":-1,"keeper":false,"dash":0.,"dash_hit":false,"dash_len":0.}
 	foes.append(e)
 	return e
 
@@ -180,13 +243,13 @@ func bonus(slot):
 	return Book.scale_for(loot[gear[slot]]) if gear[slot] >= 0 else 0
 
 func max_hp():
-	return 120.0 + (level-1)*11 + bonus(1)*1.5
+	return 120.0 + (level-1)*11 + bonus(1)*1.5 + blessings.size()*6.
 
 func power():
 	return (1.0 + (level-1)*0.12)*(1.0+0.01*bonus(0))
 
 func needed():
-	return 93 + level*41
+	return 110 + level*52
 
 func gain(value):
 	xp += value
@@ -202,19 +265,7 @@ func gain(value):
 		effect.emit("burst",pos,pos,"star",3.6,0.85)
 
 func walkable(p: Vector2, margin := 0.0):
-	var inside = false
-	for rect in map.rects:
-		if rect.has_point(p):
-			inside = true
-			break
-	for h in map.hazards:
-		if not h.bounds.has_point(p): continue
-		if h.kind == "gap": inside = h.off
-		if not h.off and h.kind == "briar": return false
-	if not inside: return false
-	for b in map.blocks:
-		if abs(b.x-p.x)<2.5 and Vector2(b.x,b.z).distance_squared_to(p)<pow(b.y+margin,2): return false
-	return true
+	return map.walkable(p,margin)
 
 func slide(start_pos, delta, margin = 0.3):
 	var dest = start_pos+delta
@@ -232,6 +283,7 @@ func subject(p: Vector2, dist = 10.0):
 		if e.elite and seals_left(): continue
 		if e.id == focus and focus_time>0 and p==pos: return e
 		var cost = e.p.distance_squared_to(p)
+		if e.guard>=0 and p==pos: cost+=30.
 		if cost < score:
 			best = e
 			score = cost
@@ -280,8 +332,13 @@ func blink(dir: Vector2):
 	effect.emit("burst",pos,pos,"blink",1.4,0.32)
 	if 7 in gear: area(start_pos,"void",46,3.6)
 
+func learned(spell:int)->bool:
+	if spell<0 or spell>=Book.SPELLS.size(): return false
+	if spell>=Book.SPRING_START: return spell-Book.SPRING_START<blessings.size()
+	return Book.SPELLS[spell][2]<=level
+
 func slot(index: int, spell: int):
-	if spell<0 or spell>=Book.SPELLS.size() or Book.SPELLS[spell][2] > level: return
+	if not learned(spell): return
 	var previous = bar.find(spell)
 	if previous>=0: bar[previous] = bar[index]
 	bar[index] = spell
@@ -360,6 +417,65 @@ func cast(index: int):
 			area(dest,"wind",27,5.6,-4.5)
 			delay(dest,"wind",35,4.8,0.68,6)
 		23: area(dest,"void",72,6.6,0,true)
+		24:
+			var count=0
+			for e in foes:
+				if e.hp<=0. or e.burn<=0. or e.p.distance_squared_to(pos)>196.: continue
+				count+=1
+				delay(e.p,"fire",36,3.25,count*.12)
+				if count==5: break
+			area(dest,"fire",64,4.1)
+		25: area(dest,"water",51,7.5,-6.4)
+		26:
+			area(dest,"lightning",52,3.25)
+			for f in fields.duplicate():
+				if f.p.distance_squared_to(pos)>196.: continue
+				if f.type=="surge":
+					fields.erase(f)
+				elif f.type=="water":
+					effect.emit("ray",pos,f.p,"lightning",.10,.32)
+					for e in foes:
+						if e.p.distance_to(f.p)<f.r: e.wet=2.
+					area(f.p,"lightning",42,f.r)
+		27:
+			var reflected=0
+			for shot in missiles.duplicate():
+				if shot.p.distance_squared_to(pos)>144.: continue
+				missiles.erase(shot)
+				if reflected<6: effect.emit("ray",shot.p,dest,"wind",.11,.4)
+				reflected+=1
+			area(dest,"wind",54+mini(6,reflected)*26,4.6,3.5)
+		28:
+			for i in 5:
+				var p=pos+facing*(i*2.24+1.)
+				if walkable(p): field(p,"frost",2.12,4.)
+				delay(p,"ice",19,2.18,i*.075)
+				delay(p,"ice",23,2.18,.94-i*.07)
+		29:
+			var count=0
+			for e in foes:
+				if e.hp>0. and e.p.distance_squared_to(pos)<=49.: count+=1
+			shield=maxf(shield,max_hp()*minf(.6,.12*count))
+			area(pos,"earth",49,7.,7.8)
+		30:
+			for f in fields.duplicate():
+				if f.type in COUNTERS and f.p.distance_squared_to(pos)<144.:
+					fields.erase(f)
+					heal(max_hp()*.12)
+					field(f.p,"heal",f.r,6.)
+					area(f.p,"nature",55,f.r)
+			area(dest,"nature",52,4.5)
+		31:
+			for key in bar:
+				if key!=id: cooldown[key]=0.
+			blink_cd=0.
+			for e in foes:
+				if e.p.distance_squared_to(pos)>64.: continue
+				e.weak=4.
+				if not e.elite:
+					e.windup=0.
+					e.stun=2.
+			area(pos,"void",32,8.)
 
 func delay(p,school,damage,radius,wait,push = 0,mode = ""):
 	jobs.append({"p":p,"school":school,"dmg":damage,"r":radius,"wait":wait,"push":push,"mode":mode})
@@ -411,6 +527,10 @@ func area(p,school,damage,radius,push = 0,execute = false):
 	var soaked_ground = false
 	for f in fields.duplicate():
 		if f.p.distance_to(p)>radius+f.r*0.4: continue
+		if school in COUNTERS.get(f.type,[]):
+			fields.erase(f)
+			react(f.p,"Dispelled",school)
+			continue
 		if f.type == "oil" and school=="fire":
 			fields.erase(f)
 			field(f.p,"burn",f.r+1,5.0)
@@ -436,7 +556,7 @@ func area(p,school,damage,radius,push = 0,execute = false):
 			var dir = p.direction_to(e.p)
 			if dir == Vector2.ZERO: dir = facing
 			var length = push if push>0 else -min(abs(push),p.distance_to(e.p))
-			if e.kind=="warden": length *= 0.60
+			if e.kind in ["warden","crab"]: length *= 0.60
 			var start_pos = e.p
 			for i in 18:
 				var to = e.p+dir*length/18.0
@@ -445,8 +565,8 @@ func area(p,school,damage,radius,push = 0,execute = false):
 					for b in map.blocks:
 						if Vector2(b.x,b.z).distance_to(to)<b.y+.32: wall = true
 					for h in map.hazards:
-						if not h.off and h.kind=="briar" and h.bounds.has_point(to): wall = true
-					damage_foe(e,42*power() if wall else e.hp+1,"wind")
+						if not h.off and h.kind=="briar" and map.crossing(to,h): wall = true
+					damage_foe(e,42*power() if wall else (e.hp+1)*2,"wind")
 					react(e.p,"Crush" if wall else "Cast away","wind")
 					break
 				e.p = to
@@ -502,6 +622,18 @@ func impact(e,school,amount):
 func damage_foe(e,amount,school):
 	if e.hp<=0: return
 	if not e.elite: e.awake = true
+	if e.guard>=0:
+		if school==WARD[chapter]:
+			react(e.p,"Ward broken",school)
+			e.guard=-1
+			amount+=45.*power()
+			effect.emit("burst",e.p,e.p,school,3.65,.56)
+		else: amount*=.24
+	if e.kind=="crab" and e.weak<=0 and school not in ["earth","lightning"] and e.wet<=0:
+		amount*=.72
+	if e.kind=="drake" and e.wet>0: amount*=1.25
+	if e.kind=="weaver" and school=="fire": amount*=1.42
+	if e.kind=="manta" and school=="ice": amount*=1.55
 	if e.elite:
 		if seals_left(): return
 		if school=="star": amount *= 0.55
@@ -517,7 +649,14 @@ func damage_foe(e,amount,school):
 	effect.emit("burst",e.p,e.p,school,1.8,0.35)
 	if time-last_kill>0.14: sound.emit("kill")
 	last_kill = time
+	if e.keeper:
+		for seal in foes:
+			if seal.guard==e.id:
+				seal.guard=-1
+				react(seal.p,"Ward broken","star")
 	if e.kind=="seal":
+		goal_id=-1
+		if e.room not in visited: visited.append(e.room)
 		home = e.p
 		drop(e.p,false)
 		hp = max_hp()
@@ -527,10 +666,13 @@ func damage_foe(e,amount,school):
 	kills += 1
 	if e.elite:
 		boss_dead = true
+		victory.emit(GUARDIANS[chapter])
+		sound.emit("win")
+		missiles.clear()
 		drop(e.p,true)
-	elif kills%6==0 or e.kind=="warden": drop(e.p,false)
+	elif kills%9==0 or e.keeper: drop(e.p,false)
 	if 6 in gear: heal(max_hp()*0.05)
-	gain(26 if e.kind=="warden" else 16)
+	gain(36 if e.elite else 23 if e.kind in WILD or e.kind=="warden" else 13)
 
 func heal(amount):
 	hp = minf(hp+amount,max_hp())
@@ -556,6 +698,7 @@ func revive():
 	for e in foes:
 		e.windup = 0
 		e.cd = 1.0
+		e.dash=0.
 
 func seals_left():
 	var found = []
@@ -570,23 +713,79 @@ func objective():
 	if not boss_dead: return "Defeat " + GUARDIANS[chapter]
 	return "Enter the golden arch"
 
-func guide():
-	var goals = seals_left()
-	if not goals: goals = [map.rooms.size()-1]
-	var route = map.route(pos,goals)
-	if not route: return map.exit_pos
-	var dest = map.rooms[route[0]]
-	if route.size()>1:
-		var next = map.rooms[route[1]]
-		var v = dest.direction_to(next)
-		if absf((pos-dest).cross(v))>2.4:
-			return dest + v*clampf((pos-dest).dot(v),0.,8.)
-		return next
-	if route[0] in map.seals: return dest+Vector2(0,-2)
+func destination():
+	if pin>=0: return map.rooms[pin]
+	var goals=seals_left()
+	if goals:
+		if goal_id not in goals:
+			goal_id=goals[0]
+			for goal in goals:
+				if pos.distance_squared_to(map.rooms[goal])<pos.distance_squared_to(map.rooms[goal_id]):
+					goal_id=goal
+		return map.rooms[goal_id]+Vector2(0,-2)
 	if not boss_dead:
 		for e in foes:
 			if e.elite: return e.p
 	return map.exit_pos
+
+func guide():
+	return map.waypoint(pos,destination())
+
+func shrine_key(index:int)->int:
+	return chapter*100+index
+
+func explored(index:int)->bool:
+	return shrine_key(index) in blessings
+
+func can_travel(index:int)->bool:
+	if in_danger or missiles or index not in visited: return false
+	for e in foes:
+		if e.kind!="seal" and e.hp>0 and e.p.distance_squared_to(pos)<144.: return false
+	return index==0 or explored(index) or (index in map.seals and index not in seals_left())
+
+func travel(index:int):
+	if not can_travel(index): return
+	pos=map.rooms[index]
+	room=index
+	home=pos
+	hp=max_hp()
+	missiles.clear()
+	jobs.clear()
+	refresh()
+	pin=-1
+	sound.emit("blink")
+	discover.emit(map.names[index])
+
+func _explore(dt):
+	room=map.nearest_room(pos)
+	if pin>=0 and pos.distance_to(map.rooms[pin])<(2.2 if pin in map.hidden else 4.): pin=-1
+	var distance=pos.distance_to(map.rooms[room])
+	if distance<11. and room not in visited:
+		visited.append(room)
+		discover.emit(map.names[room])
+	if distance<2.4 and room in map.hidden and not explored(room):
+		blessings.append(shrine_key(room))
+		home=map.rooms[room]
+		hp=max_hp()
+		shield=max_hp()*.4
+		effect.emit("burst",home,home,"heal",5.,.8)
+		sound.emit("level")
+		drop(home,true,(chapter*3+room)%12)
+		gain(65)
+		var reward=Book.SPRING_START+blessings.size()-1
+		notice.emit(("Learned "+Book.SPELLS[reward][0] if reward<Book.SPELLS.size() else "Spring awakened")+"   ·   +6 max health")
+		checkpoint.emit()
+	in_danger=false
+	for e in foes:
+		if e.hp>0. and e.kind!="seal" and pos.distance_squared_to(e.p)<144. and (not e.elite or not seals_left()):
+			in_danger=true
+			break
+	trail=move_toward(trail,0. if in_danger or casting>0. else 1.,dt*1.65)
+	if moving:
+		stride-=dt
+		if stride<=0:
+			sound.emit("stride")
+			stride=.305-trail*.061
 
 func step(dt: float, direction: Vector2, auto = true):
 	if hp<=0 or won: return
@@ -602,10 +801,11 @@ func step(dt: float, direction: Vector2, auto = true):
 	for i in cooldown.size():
 		cooldown[i] = maxf(0,cooldown[i]-dt*(1.0+bonus(2)*0.01)*(1.17 if 9 in gear else 1.0))
 	moving = direction.length() > 0.1
+	slowed=maxf(0.,slowed-dt)
+	_explore(dt)
 	if moving:
-		pos = slide(pos,direction.limit_length(1.0)*dt*(8.9 if haste>0 else 6.35))
+		pos = slide(pos,direction.limit_length(1.0)*dt*(.5 if slowed>0 else 1.)*(9.2 if haste>0 else 6.35+2.3*trail))
 		if casting<0.15: facing = direction.normalized()
-	room = map.nearest_room(pos)
 	if safe>4.5: heal(dt*max_hp()*0.07)
 	if auto and bolt_cd<=0:
 		var target = subject(pos,8.2)
@@ -618,7 +818,7 @@ func step(dt: float, direction: Vector2, auto = true):
 			if 8 in gear: area(target.p,"star",13,1.8)
 			else: damage_foe(target,13*power(),"star")
 	for h in map.hazards:
-		if h.kind=="flame" and not h.off and h.bounds.has_point(pos): damage(24)
+		if h.kind=="flame" and not h.off and map.crossing(pos,h): damage(24)
 	for job in jobs.duplicate():
 		job.wait -= dt
 		if job.wait>0: continue
@@ -639,7 +839,13 @@ func step(dt: float, direction: Vector2, auto = true):
 		f.tick -= dt
 		if f.tick>0: continue
 		f.tick = 0.45
-		if f.type=="heal" and pos.distance_to(f.p)<f.r: heal(max_hp()*0.03)
+		if pos.distance_to(f.p)<f.r:
+			match f.type:
+				"heal": heal(max_hp()*.03)
+				"web": slowed=.86
+				"surge": damage(10)
+				"thorn","embers": damage(7)
+		if f.type in COUNTERS: continue
 		for e in foes:
 			if e.hp<=0 or f.p.distance_to(e.p)>f.r: continue
 			match f.type:
@@ -649,7 +855,7 @@ func step(dt: float, direction: Vector2, auto = true):
 				"heal": e.root = 0.72
 				"frost": e.cold = 1.2
 	for e in foes:
-		if e.hp>0 and (e.awake or pos.distance_to(e.p)<12):
+		if e.hp>0 and (e.awake or pos.distance_to(e.p)<23 or e.burn>0):
 			act(e,dt)
 	foes = foes.filter(func(e): return e.hp>0)
 	for jar in jars.duplicate():
@@ -699,8 +905,45 @@ func act(e,dt):
 		damage_foe(e,6*power(),"fire")
 	if e.kind=="seal" or e.hp<=0: return
 	var dist = e.p.distance_to(pos)
-	if dist>15.0: return
-	if not e.awake and dist>9.8: return
+	if dist>22.0:
+		e.awake=false
+		e.windup=0.
+		e.dash=0.
+		return
+	if e.dash>0.:
+		if e.root>0. or e.stun>0. or e.ice>0.:
+			e.dash=0.
+			e.weak=3.2
+			react(e.p,"Interrupted","nature")
+			return
+		var advance=minf(e.dash,dt*17.)
+		var dest=e.p+e.dir*advance
+		if not walkable(dest,.4):
+			e.dash=0.
+			e.weak=3.2
+			e.stun=1.2
+			damage_foe(e,40.*power(),"earth")
+			effect.emit("burst",e.p,e.p,"earth",2.5,.38)
+			return
+		e.dash-=advance
+		e.walk=true
+		e.p=dest
+		if not e.dash_hit and e.p.distance_to(pos)<1.5:
+			damage(STATS[e.kind][3])
+			e.dash_hit=true
+		return
+	if not e.awake and dist>10.5:
+		if e.kind!="seal" and not e.elite and e.ice<=0. and e.root<=0.:
+			var dest=e.base
+			if e.patrol!=Vector2.ZERO:
+				dest+=e.patrol*sin(time*.55+e.id)*3.4
+			else: dest+=Vector2.RIGHT.rotated(time*.55+e.id)*1.05
+			e.dir=e.p.direction_to(dest)
+			var next=e.p.move_toward(dest,dt*(1.65 if e.patrol!=Vector2.ZERO else .7))
+			if walkable(next,.32):
+				e.walk=e.p.distance_to(next)>.001
+				e.p=next
+		return
 	var boss = e.elite
 	if boss and seals_left(): return
 	if not e.awake and boss:
@@ -733,46 +976,32 @@ func act(e,dt):
 	if e.windup>0:
 		e.windup -= dt
 		if e.windup<=0:
-			e.cd = (1.28 if boss else stats[5]) - e.phase*0.22
-			e.cast = 0.32
-			sound.emit("enemy")
-			if boss:
-				match special(e):
-					"ring":
-						var n = 8+chapter+3*e.phase
-						for i in n:
-							shoot(e.p,Vector2.RIGHT.rotated(TAU*i/n+e.count*.25),stats[3]*0.84)
-					"fan":
-						var dir = e.p.direction_to(e.aim)
-						for i in range(-2-e.phase,3+e.phase):
-							shoot(e.p,dir.rotated(.21*i),17)
-					"strike":
-						effect.emit("burst",e.aim,e.aim,"warning",3.2,0.5)
-						if pos.distance_to(e.aim)<3.2: damage(stats[3]+3)
-						if chapter in [2,4]:
-							for i in 5: shoot(e.aim,Vector2.RIGHT.rotated(i*TAU/5),13)
-			elif e.kind=="cantor":
-				shoot(e.p,e.p.direction_to(e.aim),stats[3])
-			else:
-				var r = 3.1 if e.kind=="warden" else 1.55
-				effect.emit("burst",e.aim,e.aim,"warning",r,0.3)
-				if pos.distance_to(e.aim)<r: damage(stats[3])
+			e.cd=(1.35 if boss else stats[5])-e.phase*.2
+			e.cast=.32
+			_release_attack(e)
 		return
-	var dir = e.p.direction_to(pos)
-	if dir.length()>0: e.dir = dir
-	if dist<=(9.5 if boss else stats[2]) and e.cd<=0:
-		e.count += 1
-		e.windup=(1.03-e.phase*0.13) if boss else stats[4]
-		e.aim = pos
-		if e.kind in ["thrall","hound"]: e.aim = e.p+dir*1.0
-		if (e.kind=="warden" and not boss) or (boss and special(e)=="ring"): e.aim = e.p
+	var dir=e.p.direction_to(pos)
+	if dir.length()>0: e.dir=dir
+	if dist<=(10.3 if boss else stats[2]) and e.cd<=0:
+		e.count+=1
+		e.windup=windup(e)
+		e.aim=pos
+		match special(e):
+			"slam","ring": e.aim=e.p
+			"claw": e.aim=e.p+dir*1.35
+			"rush": e.aim=e.p+dir*clampf(dist+2.,4.5,12.)
+		if e.kind in WILD and e.kind!="bishop": sound.emit(e.kind)
+		else: sound.emit("enemy")
 		return
 	if e.root>0: return
-	if dist < (2.7 if e.kind=="cantor" else 0.85):
-		if e.kind!="cantor": return
-		dir = -dir
-	elif dist < stats[2]*0.76: return
-	var delta = stats[1]*dt*(0.45 if e.cold>0 else 1.0)
+	var ranged=e.kind in ["cantor","manta","weaver","drake"]
+	if dist<(3.1 if ranged else .85):
+		if not ranged: return
+		dir=-dir
+	elif dist<stats[2]*.76:
+		if ranged: dir=dir.orthogonal()*(.62 if e.id%2 else -.62)
+		else: return
+	var delta=stats[1]*dt*(.45 if e.cold>0 else 1.)
 	var steer = Vector2.ZERO
 	for other in foes:
 		if other.id!=e.id and e.p.distance_squared_to(other.p)<1.5:
@@ -788,10 +1017,73 @@ func act(e,dt):
 	e.walk = next!=e.p
 	e.p = next
 
+func windup(e):
+	return (1.12-e.phase*.125) if e.elite else STATS[e.kind][4]
+
 func special(e):
-	var patterns = [["strike","ring"],["fan","strike"],["strike","ring","strike"],["ring","fan","fan"],["strike","fan","ring"],["ring","strike","fan","strike"]]
-	var pattern = patterns[chapter]
+	if not e.elite:
+		return {"crab":"slam","warden":"slam","hart":"rush","drake":"breath","manta":"storm","weaver":"web","cantor":"bolt"}.get(e.kind,"claw")
+	var patterns=[
+		["strike","rush","ring","slam"],
+		["rush","roots","fan","rush"],
+		["breath","ring","strike","breath"],
+		["storm","fan","ring","storm"],
+		["web","rush","strike","fan"],
+		["ring","strike","fan","storm","roots"]]
+	var pattern=patterns[chapter]
 	return pattern[(e.count-1)%pattern.size()]
+
+func warning_radius(e):
+	match special(e):
+		"rush": return 1.48
+		"bolt","fan": return 1.0
+		"claw": return 1.55
+		"slam": return 4.2 if e.elite else 3.25
+		"web","storm": return 3.7 if e.elite else 2.6
+		"ring": return 2.6
+		_: return 3.2
+
+func _release_attack(e):
+	var radius=warning_radius(e)
+	var amount=STATS[e.kind][3]+(4 if e.elite else 0)
+	var dir=e.p.direction_to(e.aim)
+	if dir==Vector2.ZERO: dir=e.dir
+	match special(e):
+		"rush":
+			e.dash_len=e.p.distance_to(e.aim)
+			e.dir=dir
+			e.dash=e.dash_len
+			e.dash_hit=false
+		"ring":
+			var count=8+chapter+3*e.phase
+			for i in count:
+				shoot(e.p,Vector2.RIGHT.rotated(TAU*i/count+e.count*.25),amount*.8)
+		"fan","bolt":
+			var width=(2+e.phase) if e.elite else 0
+			for i in range(-width,width+1):
+				shoot(e.p,dir.rotated(.21*i),amount)
+		"breath":
+			for i in range(1,5):
+				var center=e.p+dir*2.4*i
+				effect.emit("burst",center,center,"fire",1.8,.5)
+				if walkable(center): field(center,"embers",1.8,3.3)
+			if Geometry2D.get_closest_point_to_segment(pos,e.p,e.p+dir*10.).distance_to(pos)<1.8: damage(amount)
+		"web","storm","roots":
+			var type={"web":"web","storm":"surge","roots":"thorn"}[special(e)]
+			effect.emit("burst",e.aim,e.aim,type,radius,.5)
+			field(e.aim,type,radius,4.5)
+			if e.aim.distance_to(pos)<radius:
+				damage(amount)
+				if type=="web": slowed=1.25
+			if type=="surge":
+				for f in fields.duplicate():
+					if f.type=="water" and f.p.distance_to(e.aim)<radius+f.r:
+						field(f.p,"surge",f.r,2.5)
+		_:
+			effect.emit("burst",e.aim,e.aim,"warning",radius,.37)
+			if pos.distance_to(e.aim)<radius: damage(amount)
+			if e.elite and e.phase>0:
+				for i in 5: shoot(e.aim,Vector2.RIGHT.rotated(i*TAU/5),13)
 
 func shoot(p,dir,amount):
 	missiles.append({"id":next_id(),"p":p,"v":dir*6.7,"life":2.7,"dmg":amount})
@@ -800,12 +1092,41 @@ func shoot(p,dir,amount):
 const SAVED = ["chapter","cycle","level","xp","kills","deaths","bar","gear","loot","pos","home","facing",
 	"hp","shield","haste","time","blink_cd","cooldown","foes","fields","drops","jobs","uid","won","boss_dead","gate_open"]
 func state() -> Dictionary:
-	var data = {"schema":1,"hazards":map.hazards,"jars":jars}
+	var data = {"schema":2,"hazards":map.hazards,"jars":jars,"visited":visited,"blessings":blessings,"pin":pin,"slowed":slowed}
 	for key in SAVED: data[key] = get(key)
 	return data.duplicate(true)
 
 func restore(data):
+	# Earlier saves have rectangular maps. Keep the build, district, kills and
+	# broken seals, then place the player on safe land in the new landscape.
+	if data.schema==1:
+		blessings=[]
+		for key in ["cycle","level","xp","kills","deaths","bar","gear","loot","won","boss_dead","gate_open"]:
+			set(key,data[key])
+		start(data.chapter)
+		legacy=true
+		won=data.won
+		boss_dead=data.boss_dead
+		gate_open=data.gate_open
+		var old_seals=[2,3,3,3,4,2][chapter]
+		var cleared=old_seals-data.foes.filter(func(e): return e.kind=="seal" and e.hp>0).size()
+		if boss_dead: cleared=map.seals.size()
+		for e in foes.duplicate():
+			if e.kind=="seal" and cleared>0:
+				cleared-=1
+				visited.append(e.room)
+				home=e.p
+				foes.erase(e)
+			if e.elite and boss_dead: foes.erase(e)
+		if boss_dead: home=map.rooms.back()
+		pos=home
+		room=map.nearest_room(pos)
+		return
 	start(data.chapter)
+	visited=data.visited
+	blessings=data.blessings
+	pin=data.pin
+	slowed=data.slowed
 	for key in SAVED: set(key,data[key])
 	jars = data.get("jars",[])
 	for i in map.hazards.size():

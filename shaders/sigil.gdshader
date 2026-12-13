@@ -1,13 +1,20 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
+render_mode world_vertex_coords, unshaded, cull_disabled, depth_draw_never, blend_mix;
 uniform vec4 tint : source_color;
 uniform float form;
 uniform float intensity = 1.0;
 uniform float progress;
 uniform float seed_value;
+uniform sampler2D relief : filter_linear, repeat_disable;
+uniform vec4 lookup;
+uniform bool grounded = true;
+uniform bool lane = false;
+uniform bool hostile = false;
+uniform float lift;
 varying vec2 world;
 void vertex(){
-	world=(MODEL_MATRIX*vec4(VERTEX,1.)).xz;
+	world=VERTEX.xz;
+	if (grounded) VERTEX.y=textureLod(relief, (world-lookup.xy)*lookup.zw, 0.0).r+lift;
 }
 float hash(vec2 p){
 	p=fract(p*vec2(.1031,.11369));
@@ -34,7 +41,13 @@ void fragment(){
 		float waves=pow(abs(sin(25.*r-2.4*t+grain*9.)),8.);
 		alpha=(1.-smoothstep(.93,1.,s))*(.58+.28*grain);
 		bright=.32+.34*waves+.7*edge(s-.947,.009)+.18*grain;
+		if(hostile){
+			float crack=edge(fract(a*1.91+grain*.16)-.5,.012);
+			bright+=crack+.85*waves;
+			base=mix(base,vec3(1.,.035,.018),edge(s-.923,.028));
+		}
 	} else if(form<1.5){
+		if(lane) r=max(abs(q.x),abs(q.y));
 		float band=edge(r-.91,.018);
 		float wave=edge(r-.91*progress,.014);
 		alpha=(1.-smoothstep(.92,.96,r))*(.23+band+.38*wave+.14*step(r,.91*progress));

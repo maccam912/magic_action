@@ -28,6 +28,18 @@ class Cue:
 
 
 CUES = {
+    "crab": Cue(1.05, False, "A giant armored crab, threatening fast hard clack of pincers followed by a short gritty shell scrape, close, clear isolated fantasy creature sound, no music."),
+    "hart": Cue(1.68, False, "An ancient stag giving one short eerie resonant warning bugle in a deep forest, a hollow breathy rush and antlers trembling, dark fantasy creature, isolated, no music."),
+    "drake": Cue(1.60, False, "A small winged lava drake snarls with a deep reptile breath that spews a flash of roaring sparks, isolated dark fantasy attack sound, no music."),
+    "manta": Cue(1.31, False, "A flying deep sea ray gives a single mournful, liquid, descending whale cry, rippling and alien, short close creature sound, no music."),
+    "weaver": Cue(1.06, False, "A glass spider makes a sudden scattering crystalline chitter, high scraping bowed crystal harmonics, sharp and organic. Isolated dark fantasy creature, no music."),
+    "orchard": Cue(9.0, True, "Looping dawn ambience. Gentle leaves rustle in the canopy, tiny songbirds far apart, distant sighing trees in a tranquil mountain forest. No music, no voices."),
+    "kiln": Cue(9.0, True, "Looping vast industrial cavern. Slow hot rumbling blast furnace breath, occasional soft popping embers, quiet ominous metallic creaking reverberating from very far away, no music."),
+    "cavern": Cue(9.0, True, "Immense submerged cathedral ambience. A far waterfall, sparse echoing drips landing on a deep pool. Seamless quiet steady bed, realistic detailed stereo field recording, no music, no voices."),
+    "glass": Cue(9.0, True, "Looping airy winter wind through an enormous frosted forest. Sparse tiny crystalline wind chimes like ice on branches, spacious hushed atmosphere. No music."),
+    "summit": Cue(9.0, True, "Looping deep winds high up in an open stone belfry over the sea, low rushing gusts, faint flapping banners, a distant large bronze resonance. No music, no voices."),
+    "stride": Cue(.61, False, "One isolated quick firm boot footstep on wet rough gravel, short gritty crunch and cloth scuff, close dry recording, no background sounds."),
+
     "fire": Cue(
         1.15,
         False,

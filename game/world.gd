@@ -1,17 +1,19 @@
-## The drowned city. Geometry here is visual only. Paths and collisions use
-## the same rectangles and round obstacles as the encounter simulation.
+## Vesper's eroded coast and its roads use the same triangulation as gameplay.
 extends Node3D
 
+const GROUND := preload("res://shaders/world/uplands.gdshader")
+const GROWTH := preload("res://shaders/world/growth.gdshader")
+const WISPS := preload("res://shaders/world/wisps.gdshader")
+const LEAVES := preload("res://art/world/broadleaf.png")
+const ROAD := preload("res://art/world/road.png")
 const STONE := preload("res://shaders/world/stone.gdshader")
 const TIDE := preload("res://shaders/world/tide.gdshader")
-const RILL := preload("res://shaders/world/rill.gdshader")
 const LIGHT := preload("res://shaders/world/glimmer.gdshader")
 const BASALT := preload("res://art/world/basalt.png")
 const GOLD := Color("d79c50")
 const INLAY := Color("f3d18a")
 const BRASS := Color("89623e")
 const IRON := Color("323743")
-const SEA_WALL := Color("38495a")
 const LAMP := Color("ffae48")
 const METAL := Vector2(.87,0)
 const LIT := Vector2(.0,3.5)
@@ -38,6 +40,12 @@ class Carver:
 	var col := PackedColorArray()
 	var attr := PackedVector2Array()
 	var indices := PackedInt32Array()
+	var coarse := PackedInt32Array()
+
+	# Preserve the same silhouette at distance without drawing fine roots,
+	# leaf tips and hanging blossoms on every tree on the horizon.
+	func retain(first:int) -> void:
+		coarse.append_array(indices.slice(first))
 
 	func tri(a:Vector3, b:Vector3, c:Vector3, paint:Color, tag := Vector2.ZERO) -> void:
 		var n := (c-a).cross(b-a).normalized()
@@ -123,7 +131,9 @@ class Carver:
 		data[Mesh.ARRAY_COLOR] = col
 		data[Mesh.ARRAY_TEX_UV] = attr
 		data[Mesh.ARRAY_INDEX] = indices
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data)
+		var lods := {}
+		if not coarse.is_empty(): lods[.044] = coarse
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data,[],lods)
 		return mesh
 
 var _chapter: int
@@ -132,47 +142,99 @@ var _colors: Array[Color] = []
 var _models: Dictionary = {}
 var _materials: Dictionary = {}
 var _batch: Dictionary = {}
-var _cells: Dictionary = {}
-var _bridges: Dictionary = {}
-var _bounds := Rect2()
+var _bounds: Rect2
 var _stone: ShaderMaterial
+var _earth: ShaderMaterial
+var _targets := PackedVector4Array()
+var _distances := PackedFloat32Array()
 var _occlusion: Texture2D
 var _map: Vector4
-var _pavers: Array[String] = []
+var _atlas
+var _mask: Image
+var _noise := FastNoiseLite.new()
+var environment: Environment
 
-func build(chapter:int, rects:Array, blocks:Array, seed_value:int) -> void:
-	_chapter = clampi(chapter,0,DISTRICTS.size()-1)
+# Turf, sunlit grass, earth, bark, crown, foliage edging, moisture and
+# remaining fraction of the old road, from the coast to the high belfry.
+const REGIONS := [
+	["376856","929355","977b58","51362b","65834b","e7b957",.76,.19],
+	["477343","abb546","8b6148","5e3c37","cb5662","ffb987",.58,.05],
+	["633e35","b36138","655054","342a31","824535","e15d35",.16,.28],
+	["23695c","88b265","545764","443f48","349684","a0d8c6",.97,.11],
+	["514260","a485b1","856f78","322943","725485","ebb7f1",.49,.30],
+	["80624b","caa767","91705d","624e42","c3773e","ffe496",.42,.24],
+]
+const DENSITY := 2
+var _region: Array[Color] = []
+
+func build(chapter:int, atlas, seed_value:int) -> void:
+	_chapter = chapter
+	_atlas = atlas
+	_bounds = atlas.bounds
+	_targets.resize(9)
+	_distances.resize(_targets.size())
 	_rand.seed = seed_value ^ 164401
-	for hex in DISTRICTS[_chapter]:
-		_colors.append(Color(hex))
-	_bounds = rects[0]
-	for r:Rect2 in rects:
-		_bounds = _bounds.merge(r)
-		for z in range(roundi(r.position.y),roundi(r.end.y)):
-			for x in range(roundi(r.position.x),roundi(r.end.x)):
-				_cells[Vector2i(x,z)] = true
-				if minf(r.size.x,r.size.y) <= 6.:
-					_bridges[Vector2i(x,z)] = true
+	_noise.seed = seed_value
+	_noise.frequency = .13
+	_noise.fractal_octaves = 3
+	for hex in DISTRICTS[_chapter]: _colors.append(Color(hex))
+	for i in 6: _region.append(Color(REGIONS[_chapter][i]))
 	_light()
-	_footprint(blocks)
+	_footprint()
 	_materials_setup()
-	_make_models()
-	_pave()
-	_decorate(rects,blocks)
-	_surround()
+	_uplands()
+	_coast()
 	_sea()
+	_make_models()
+	_scatter_landscape()
 	_flush()
-	# Resources now belong to the instances, and level topology to the game.
-	_cells.clear()
-	_bridges.clear()
+	# Geometry and materials now belong to their instances.
+	_mask = null
 	_models.clear()
 	_materials.clear()
 	_batch.clear()
+
+# Up to eight nearby foes and the hero share a small set of contact
+# shadows. The same positions protect sightlines through large props.
+func follow(focus:Vector3, foes:Array=[]) -> void:
+	_targets[0] = Vector4(focus.x,focus.y,focus.z,1.)
+	var center := Vector2(focus.x,focus.z)
+	var count := 1
+	for foe in foes:
+		var p:Vector2 = foe.p
+		var distance := p.distance_squared_to(center)
+		if foe.hp<=0 or distance>324.: continue
+		# A trailing patrol can catch up during another encounter. Keep
+		# the closest combatants visible independent of their spawn order.
+		var slot := count
+		while slot>1 and distance<_distances[slot-1]:
+			if slot<_targets.size():
+				_targets[slot] = _targets[slot-1]
+				_distances[slot] = _distances[slot-1]
+			slot -= 1
+		if slot==_targets.size(): continue
+		var radius := 1.55 if foe.elite or foe.kind=="seal" else .98
+		_targets[slot] = Vector4(p.x,_atlas.height(p),p.y,radius)
+		_distances[slot] = distance
+		count = mini(count+1,_targets.size())
+	for mat:ShaderMaterial in [_stone,_earth]:
+		mat.set_shader_parameter("participants",_targets)
+		mat.set_shader_parameter("actor_count",count)
+
+func _at(p:Vector2, altitude:=.0) -> Vector3:
+	return Vector3(p.x,_atlas.height(p)+altitude,p.y)
+
+func _roll(a:float,b:float) -> float:
+	return _rand.randf_range(a,b)
+
+func _radial() -> Vector3:
+	return Vector3.RIGHT.rotated(UP,_rand.randf()*TAU)
 
 func _light() -> void:
 	var weather := WorldEnvironment.new()
 	var env := Environment.new()
 	weather.environment = env
+	environment = env
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = _colors[9]
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -184,11 +246,12 @@ func _light() -> void:
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 26.0
-	env.fog_depth_end = 48.0
-	env.fog_depth_curve = 1.25
+	env.fog_depth_end = 180.0
+	env.fog_depth_curve = 1.0
+	env.fog_sky_affect = .0
 	env.fog_light_color = _colors[9]
-	env.fog_light_energy = .64
-	env.fog_density = .82
+	env.fog_light_energy = .70
+	env.fog_density = .95
 	env.glow_enabled = true
 	env.glow_intensity = .78
 	env.glow_strength = 1.05
@@ -198,62 +261,20 @@ func _light() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-39,138,0)
 	sun.light_color = _colors[8]
-	sun.light_energy = 1.28
+	sun.light_energy = 1.44
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 38.
 	sun.directional_shadow_split_1 = .68
-	sun.shadow_opacity = .82
-	sun.shadow_normal_bias = 1.15
-	sun.shadow_bias = .06
+	sun.shadow_opacity = .98
+	sun.shadow_normal_bias = .72
+	sun.shadow_bias = .045
 	add_child(sun)
 	var rim := DirectionalLight3D.new()
 	rim.rotation_degrees = Vector3(-27,-51,0)
 	rim.light_color = _colors[6]
-	rim.light_energy = .58
+	rim.light_energy = .49
 	add_child(rim)
-
-# Mip levels of the district footprint give a cheap soft contact shadow on
-# both the paving and the water. No screen-space effects are required.
-func _footprint(blocks:Array) -> void:
-	var origin := Vector2i(_bounds.position) - Vector2i(12,12)
-	var size := Vector2i(_bounds.size) + Vector2i(24,24)
-	var occlusion := Image.create_empty(size.x*4,size.y*4,false,Image.FORMAT_RG8)
-	_map = Vector4(origin.x,origin.y,1./size.x,1./size.y)
-	for cell:Vector2i in _cells:
-		occlusion.fill_rect(Rect2i((cell-origin)*4,Vector2i(4,4)),Color.RED)
-	for block:Vector3 in blocks:
-		var center := Vector2(block.x,block.z)
-		var size_px := ceili(block.y*9)
-		for y in range(-size_px,size_px):
-			for x in range(-size_px,size_px):
-				var v := Vector2(x+.5,y+.5)*.25
-				var ao := 1.-smoothstep(block.y*.72,block.y*2.17,v.length())
-				var texel := Vector2i((center-Vector2(origin))*4) + Vector2i(x,y)
-				occlusion.set_pixelv(texel,Color(1,ao,0))
-	occlusion.generate_mipmaps()
-	_occlusion = ImageTexture.create_from_image(occlusion)
-
-func _materials_setup() -> void:
-	_stone = ShaderMaterial.new()
-	_stone.shader = STONE
-	_stone.set_shader_parameter("grain", BASALT)
-	_stone.set_shader_parameter("district", _occlusion)
-	_stone.set_shader_parameter("region", _map)
-	_stone.set_shader_parameter("moss", _colors[2])
-	_stone.set_shader_parameter("caustic", _colors[6])
-	_stone.set_shader_parameter("damp", [.83,.73,.21,.99,.42,.3][_chapter])
-	var stream := ShaderMaterial.new()
-	stream.shader = RILL
-	stream.set_shader_parameter("grain", BASALT)
-	stream.set_shader_parameter("crest", _colors[6])
-	_materials["cascade"] = stream
-	for key in ["halo","light_pool","drift","spray"]:
-		var mat := ShaderMaterial.new()
-		mat.shader = LIGHT
-		mat.set_shader_parameter("floating",1. if key=="drift" else .0)
-		mat.set_shader_parameter("fire",.0 if key in ["drift","spray"] else 1.)
-		_materials[key] = mat
 
 # Group props by mesh and region. Visibility testing, lighting and shadow
 # passes skip distant rooms, and each batch costs one draw per pass.
@@ -280,43 +301,621 @@ func _flush() -> void:
 			var node := MultiMeshInstance3D.new()
 			node.multimesh = mm
 			node.material_override = _materials.get(key,_stone)
-			if _materials.has(key) or key.begins_with("paver") or key in ["rose","frieze","sigil","scatter","quay","plants","viaduct","cable"]:
+			if _materials.has(key) or key in ["scatter","pebbles"]:
+				node.visibility_range_end = 98. if key in ["wisps","halo"] else 48.
 				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			node.extra_cull_margin = 1.4 if key=="drift" else .1
+			else:
+				node.visibility_range_end = 168. if key in ["tree","copse","vault"] else 98.
+			node.extra_cull_margin = 1.7 if key in ["drift","wisps","petals"] else .4
 			add_child(node)
 
+# A small control texture stores land coverage, short-range occlusion and
+# foot traffic. The walking surface itself is never inferred from this mask.
+func _footprint() -> void:
+	var width := ceili(_bounds.size.x * DENSITY)
+	var height := ceili(_bounds.size.y * DENSITY)
+	_mask = Image.create_empty(width,height,false,Image.FORMAT_RGB8)
+	_map = Vector4(_bounds.position.x,_bounds.position.y,1./_bounds.size.x,1./_bounds.size.y)
+	# Scanline fill treats sea inlets and enclosed pools identically, even
+	# if cut across the same row several times by an overhanging peninsula.
+	var rows := []
+	for i in height: rows.append([])
+	for ring:PackedVector2Array in _atlas.polygons:
+		var a := (ring[-1]-_bounds.position)*DENSITY
+		for p in ring:
+			var b := (p-_bounds.position)*DENSITY
+			for y in range(ceili(minf(a.y,b.y)-.5),ceili(maxf(a.y,b.y)-.5)):
+				var t := (y+.5-a.y)/(b.y-a.y)
+				rows[y].append(ceili(lerpf(a.x,b.x,t)-.5))
+			a = b
+	for y in height:
+		var line: Array = rows[y]
+		line.sort()
+		for i in range(1,line.size(),2):
+			if line[i] > line[i-1]:
+				_mask.fill_rect(Rect2i(line[i-1],y,line[i]-line[i-1],1),Color.RED)
+	for path:PackedVector2Array in _atlas.paths:
+		for i in range(1,path.size()):
+			var r := 4.35 + sin(path[i].x*.31 + path[i].y*.22)*.68
+			_stain(path[i],r,2)
+			_stain(path[i-1].lerp(path[i],.5),r,2)
+	for i in _atlas.rooms.size():
+		var court:bool = (i==_atlas.rooms.size()-1 or i in _atlas.seals)
+		_stain(_atlas.rooms[i],9.1 if court else 5.65,2)
+	_stain(_atlas.rooms[0] + Vector2.DOWN*4.,5.,2)
+	_stain(_atlas.exit_pos,6.2,2)
+	for block:Vector3 in _atlas.blocks:
+		_stain(Vector2(block.x,block.z),block.y*2.64,1)
+	_mask.generate_mipmaps()
+	_occlusion = ImageTexture.create_from_image(_mask)
+
+func _stain(center:Vector2,radius:float,channel:int) -> void:
+	var c := (center-_bounds.position)*DENSITY
+	var radius_px := radius*DENSITY
+	var r := ceili(radius_px)
+	for y in range(maxi(0,int(c.y)-r),mini(_mask.get_height(),int(c.y)+r+1)):
+		for x in range(maxi(0,int(c.x)-r),mini(_mask.get_width(),int(c.x)+r+1)):
+			var d := Vector2(x+.5,y+.5).distance_to(c)/radius_px
+			if d>=1.: continue
+			var texel := _mask.get_pixel(x,y)
+			texel[channel] = maxf(texel[channel],1.-smoothstep(.12,1.,d))
+			_mask.set_pixel(x,y,texel)
+
+func _materials_setup() -> void:
+	_stone = ShaderMaterial.new()
+	_stone.shader = STONE
+	_stone.set_shader_parameter("grain",BASALT)
+	_stone.set_shader_parameter("leaves",LEAVES)
+	_stone.set_shader_parameter("moss",_region[0])
+	_stone.set_shader_parameter("caustic",_colors[6])
+	_stone.set_shader_parameter("damp",REGIONS[_chapter][6])
+	var leaf := ShaderMaterial.new()
+	leaf.shader = GROWTH
+	for key in ["grass","herbs","plants","petals"]: _materials[key] = leaf
+	var wisps := ShaderMaterial.new()
+	wisps.shader = WISPS
+	wisps.set_shader_parameter("mist",_colors[7].lightened(.32))
+	wisps.set_shader_parameter("grain",BASALT)
+	_materials["wisps"] = wisps
+	for key in ["halo","drift"]:
+		var mat := ShaderMaterial.new()
+		mat.shader = LIGHT
+		mat.set_shader_parameter("floating",1. if key=="drift" else .0)
+		mat.set_shader_parameter("fire",.0 if key=="drift" else 1.)
+		_materials[key] = mat
+
+func _instance(mesh:Mesh, mat:Material, cast:=false) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.material_override = mat
+	if not cast: node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+	return node
+
+func _uplands() -> void:
+	var mat := ShaderMaterial.new()
+	_earth = mat
+	mat.shader = GROUND
+	mat.set_shader_parameter("grain",BASALT)
+	mat.set_shader_parameter("cobbles",ROAD)
+	mat.set_shader_parameter("district",_occlusion)
+	mat.set_shader_parameter("region",_map)
+	mat.set_shader_parameter("turf",_region[0])
+	mat.set_shader_parameter("verge",_region[1])
+	mat.set_shader_parameter("loam",_region[2])
+	mat.set_shader_parameter("ash",_colors[0].lightened(.16))
+	mat.set_shader_parameter("fissure",_colors[6])
+	mat.set_shader_parameter("damp",REGIONS[_chapter][6])
+	mat.set_shader_parameter("paving",REGIONS[_chapter][7])
+	mat.set_shader_parameter("heat",1. if _chapter==2 else .0)
+	var points: PackedVector3Array = _atlas.surface
+	var averaged := {}
+	for i in range(0,points.size(),3):
+		var n := (points[i+2]-points[i]).cross(points[i+1]-points[i])
+		for j in 3:
+			var p := points[i+j]
+			averaged[p] = averaged.get(p,ORIGIN) + n
+	var normals := PackedVector3Array()
+	normals.resize(points.size())
+	for i in points.size(): normals[i] = averaged[points[i]].normalized()
+	var mesh := ArrayMesh.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	_instance(mesh,mat)
+
+func _coast() -> void:
+	var pieces := {}
+	for ring:PackedVector2Array in _atlas.polygons:
+		var columns := []
+		for i in ring.size():
+			var p := ring[i]
+			var top := _at(p)
+			var along := ring[i-1].direction_to(ring[(i+1)%ring.size()])
+			var out := Vector3(along.y,0.,-along.x)
+			var shift := _noise.get_noise_2dv(p)
+			var lip := top - UP*_roll(.14,.36) + out*_roll(.08,.29)
+			var rim := top - UP*_roll(.65,1.42) + out*(.38+shift*.34)
+			var base := Vector3(p.x,_atlas.water_level-1.,p.y) + out*maxf(.1,1.04+shift*1.33)
+			var middle := rim.lerp(base,.31+.12*shift) + out*shift
+			var seam := middle - UP*_roll(.12,.30) + out*.27
+			columns.append([top,lip,rim,middle,seam,base])
+		for i in ring.size():
+			var key := Vector2i((ring[i]/48.).floor())
+			if not pieces.has(key): pieces[key]=Carver.new()
+			var g: Carver = pieces[key]
+			var lo:Array = columns[i-1]
+			var hi:Array = columns[i]
+			var pigment := _colors[0].lightened(_roll(-.11,.09))
+			g.face(lo[0],hi[0],hi[1],lo[1],_region[1].darkened(_roll(.03,.3)))
+			g.face(lo[1],hi[1],hi[2],lo[2],pigment)
+			g.face(lo[2],hi[2],hi[3],lo[3],pigment.darkened(.26))
+			g.face(lo[3],hi[3],hi[4],lo[4],pigment)
+			g.face(lo[4],hi[4],hi[5],lo[5],pigment.darkened(.35))
+	for g:Carver in pieces.values(): _instance(g.bake(),_stone)
+
+func _sea() -> void:
+	var plane := PlaneMesh.new()
+	plane.size = _bounds.size + Vector2.ONE*800.
+	var mat := ShaderMaterial.new()
+	mat.shader = TIDE
+	mat.set_shader_parameter("grain",BASALT)
+	mat.set_shader_parameter("district",_occlusion)
+	mat.set_shader_parameter("region",_map)
+	mat.set_shader_parameter("deep",_colors[4])
+	mat.set_shader_parameter("shallow",_colors[5])
+	mat.set_shader_parameter("crest",_colors[6])
+	var water := _instance(plane,mat)
+	water.position = Vector3(_bounds.get_center().x,_atlas.water_level,_bounds.get_center().y)
+
 func _make_models() -> void:
-	for i in 5:
-		var key := "paver_%s" % i
-		_pavers.append(key)
-		_models[key] = _tile(i)
-	_models["quay"] = _quay()
-	_models["frieze"] = _frieze()
-	_models["sigil"] = _sigil()
-	match _chapter:
-		1: _models["orchard"] = _orchard()
-		2: _models["kiln"] = _kiln()
-		3: _models["pipes"] = _pipes()
-		4: _models["prism"] = _prism()
-		5:
-			_models["bell"] = _bell()
-			_models["frame"] = _bell_frame()
-	_models["rose"] = _rose()
-	_models["viaduct"] = _viaduct()
-	_models["lantern"] = _lantern()
+	_models["vault"] = _vault()
 	_models["pillar"] = _pillar(false)
 	_models["stump"] = _pillar(true)
-	_models["plants"] = _plants()
+	_models["lantern"] = _lantern()
+	_models["drift"] = _card(Color(_colors[3].srgb_to_linear(),1.),-.83)
+	_models["halo"] = _card(Color(1.,.33,.08,.43),-.84)
+	_models["wisps"] = _card(Color.WHITE,-.37)
+	_models["plants"] = _ferns()
+	_models["petals"] = _petals()
+	_models["grass"] = _field_grass()
+	_models["herbs"] = _wildflowers()
+	_models["pebbles"] = _rocks(1)
+	_models["boulder"] = _rocks(0)
+	_models["skerry"] = _rocks(2)
 	_models["scatter"] = _scatter()
-	_models["arcade"] = _arcade()
-	_models["spire"] = _spire()
-	_models["beacon"] = _beacon()
-	_models["cable"] = _cable()
-	_models["cascade"] = _card(Color.WHITE, .0)
-	_models["light_pool"] = _card(Color(1.,.27,.047,.5),-PI*.5)
-	_models["halo"] = _card(Color(1.,.33,.08,.36),-.87)
-	_models["drift"] = _card(Color(1.,.62,.19,1.),-.87)
-	_models["spray"] = _card(Color(_colors[6].srgb_to_linear(),.41),-PI*.5)
+	_models["tree"] = _tree(0)
+	_models["copse"] = _tree(1)
+	_models["feature"] = _models["stump"] if _chapter<2 else [_kiln,_pipes,_prism,_bell][_chapter-2].call()
+
+func _lamp(base:Vector3, scale_by:=1.) -> void:
+	_place("lantern",base,.0,Vector3.ONE*scale_by)
+	_place("halo",base+Vector3(.0,.59,.22)*scale_by,.0,Vector3.ONE*4.4*scale_by)
+
+func _scatter_landscape() -> void:
+	# Sample the same lattice as navigation. A fixed seed controls all jitter,
+	# not frame rate, rendering order, or the order of gameplay events.
+	var depth:PackedFloat32Array = _atlas.samples
+	var width:int = _atlas.pitch
+	var step:float = _atlas.STEP
+	for i in depth.size():
+		var edge := depth[i]
+		if edge<.0: continue
+		var p := _bounds.position + Vector2(i%width+_roll(-.46,.46),i/width+_roll(-.46,.46))*step
+		var mask := _mask.get_pixelv(Vector2i((p-_bounds.position)*DENSITY))
+		if mask.r<.1: continue
+		var tuft := _noise.get_noise_2dv(p)
+		var gust := _noise.get_noise_2dv(p*.45+Vector2(77.,53.))
+		var h := _at(p)
+		var weight := clampf(.78 + tuft*.83 + gust - mask.b*1.35 + mask.g*.83,.0,1.18)
+		var size := _roll(.59,1.13) * clampf(weight+.24,.28,1.35)
+		if edge<1.25:
+			weight = 1.
+			size = _roll(.75,1.35)
+		if _chapter==2:
+			weight *= .39
+			size *= .82
+		if _rand.randf()<weight:
+			_place("grass",h,_rand.randf()*TAU,Vector3(1.41,size,1.41))
+		if weight>.48 and _rand.randf()<.19:
+			var count := 2 if tuft>.26 else 1
+			for k in count:
+				_place("grass",h + _radial()*.36,_rand.randf()*TAU,Vector3.ONE*size)
+		if weight>.36 and ((gust>.067 and tuft>.06 and _rand.randf()<.45) or _rand.randf()<.035):
+			_place("herbs",h,_rand.randf()*TAU,Vector3.ONE*size)
+		elif weight>.62 and _rand.randf()<.097:
+			_place("plants",h,_rand.randf()*TAU,Vector3.ONE*size)
+		if _rand.randf() < (.19 if _chapter==2 else .082):
+			_place("pebbles",h,_rand.randf()*TAU,Vector3.ONE * _roll(.56,1.18))
+		if _rand.randf()<.27:
+			_place("scatter",h+UP*.018,_rand.randf()*TAU,Vector3.ONE*_roll(.41,1.04))
+		if _rand.randf()<.21:
+			_place("drift",h+UP*_roll(.31,3.88),.0,Vector3.ONE*_roll(.09,.25))
+			if tuft>.11 and _chapter in [0,1,3,5]:
+				_place("petals",h,tuft*TAU)
+		if _rand.randf()<.007:
+			_place("wisps",h+UP*_roll(.37,1.35),.0,Vector3(_roll(5.,14.),_roll(1.22,3.45),1.))
+	_fringes()
+	_obstacles()
+
+# Keep the arrival view open between the near ridge and the skyline.
+func _open_vista(p:Vector2) -> bool:
+	return (p.y>4. and absf(p.x)<12.) or (p.y>-18. and absf(p.x)<3.)
+
+func _fringes() -> void:
+	for ring:PackedVector2Array in _atlas.polygons:
+		var last := ring[-1]
+		var interval := _roll(.8,2.5)
+		for p in ring:
+			if p.distance_to(last)<interval: continue
+			interval = _roll(1.23,3.22)
+			var outward := last.direction_to(p).orthogonal()
+			last = p
+			var clear := true
+			for h in _atlas.hazards:
+				if _atlas.crossing(p,h,1.2):
+					clear = false
+					break
+			if not clear: continue
+			var spat := p + outward*_roll(.66,1.08)
+			if _atlas.contains(spat): continue
+			var base := _at(p)
+			var stone := Vector3(spat.x,base.y,spat.y)
+			var size := _roll(1.12,2.24)
+			var height:float = base.y-_atlas.water_level
+			var eroded := _noise.get_noise_2dv(spat*.51+Vector2(35.,68.))
+			var rise := _roll(.38,.63) + eroded*.22
+			var twist := _rand.randf()*TAU
+			if eroded>-.29:
+				_place("skerry",stone-UP*(height*.84),twist,Vector3(size,height*rise,size*.87),eroded*.36)
+			var wood:float = [.052,.18,.026,.097,.085,.052][_chapter]
+			if _rand.randf()<wood and not _atlas.contains(p+outward*3.1):
+				var tree_base := base + Vector3(outward.x,.0,outward.y)*1.68
+				var scale_by := _roll(.80,1.44)
+				var key := "tree" if _rand.randf()<.55 else "copse"
+				var yaw := _rand.randf()*TAU
+				if not _open_vista(spat):
+					_place("skerry",tree_base-UP*height,.0,Vector3(2.24,height*1.09,2.07))
+					_place(key,tree_base-UP*height*.05,yaw,Vector3.ONE*scale_by)
+			if _rand.randf()<.39:
+				_place("pebbles",base,_rand.randf()*TAU,Vector3.ONE*_roll(1.,1.45))
+			if _rand.randf() <.36:
+				_place("plants",base,_rand.randf()*TAU,Vector3.ONE*_roll(.62,1.13))
+
+func _obstacles() -> void:
+	for block:Vector3 in _atlas.blocks:
+		var p := Vector2(block.x,block.z)
+		var r := block.y
+		var at := _at(p,-.08)
+		var yaw := _rand.randf()*TAU
+		var size := Vector3(r,minf(1.24,r),r)
+		var roll := _rand.randf()
+		var tree_chance:float = [.40,.75,.23,.58,.46,.33][_chapter]
+		if roll<tree_chance:
+			var key := "tree" if roll<tree_chance*.42 else "copse"
+			var width := clampf(r*.91,.75,1.27)
+			var scale_by := Vector3(width,_roll(.77,1.23),width)
+			if _open_vista(p): _place("boulder",at,yaw,size)
+			else: _place(key,at,yaw,scale_by)
+		elif roll>.826 and r>.96 and p.distance_to(_atlas.rooms[0])>18.:
+			_place("vault",at,yaw,Vector3(minf(1.29,r),size.y,minf(1.29,r)))
+		elif roll < tree_chance + (1.-tree_chance)*.36:
+			_place("boulder",at,yaw,size)
+		elif roll < tree_chance + (1.-tree_chance)*.57:
+			_place("pillar",at,yaw,size)
+			_lamp(at+UP*1.92*size.y)
+		else:
+			_place("feature",at,yaw,size)
+		for i in 6:
+			var q := p + Vector2.RIGHT.rotated(_rand.randf()*TAU)*r*_roll(.94,1.27)
+			_place("plants" if i%2 else "herbs",_at(q),_rand.randf()*TAU,Vector3.ONE*_roll(.87,1.24))
+
+# Tufts are deliberately open silhouettes. A patch costs a few dozen opaque
+# triangles instead of overlapping alpha cards across the whole near field.
+func _field_grass() -> ArrayMesh:
+	var g := Carver.new()
+	for i in 6:
+		var root := _radial()*_roll(.0,.68)
+		var shade := _region[0].lerp(_region[1],_roll(.04,.62))
+		var height := _roll(.32,.79)
+		for j in 9:
+			var dir := _radial()
+			var axis := dir.rotated(UP,PI*.5)
+			var foot := root + dir*_roll(.01,.13) - UP*.102
+			var tip := foot + dir*_roll(.08,.33) + UP*height*_roll(.55,1.26)
+			var span := axis*_roll(.025,.061)
+			var paint := shade.lerp(_region[1],_roll(.04,.47))
+			var k := g.pos.size()
+			g.tri(foot-span,foot+span,tip,paint)
+			g.col[k] = paint.darkened(.66).srgb_to_linear()
+			g.col[k+1] = g.col[k]
+			g.col[k+2] = paint.lightened(.13).srgb_to_linear()
+			g.attr[k+2] = Vector2(.63,.04)
+			for m in 3: g.nrm[k+m] = (UP+dir*.18).normalized()
+	return g.bake()
+
+func _wildflowers() -> ArrayMesh:
+	var g := Carver.new()
+	for i in 11:
+		var root := _radial()*_roll(.0,.49) - UP*.085
+		var end := root + UP*_roll(.42,.91) + _radial()*.15
+		var span := Vector3.RIGHT*_roll(.012,.022)
+		var tint := _region[0].lerp(_region[1],_roll(.15,.8))
+		var bud := _colors[3].lerp(_region[5],_roll(.16,.79)).lightened(_roll(.07,.33))
+		var k := g.pos.size()
+		g.face(root-span,root+span,end+span*.6,end-span*.6,tint)
+		g.attr[k+2] = Vector2(.52,.02)
+		g.attr[k+3] = g.attr[k+2]
+		for j in 4:
+			var dir := Vector3.RIGHT.rotated(UP,PI*.5*j+float(i))
+			var side := dir.rotated(UP,PI*.5)
+			var length := _roll(.072,.16)
+			var edge := end+dir*length+UP*_roll(.014,.091)
+			g.tri(end,edge-side*length*.47,edge+side*length*.47,bud,Vector2(.52,.20))
+		for m in range(k,g.pos.size()): g.nrm[m] = UP
+	return g.bake()
+
+func _ferns() -> ArrayMesh:
+	var g := Carver.new()
+	for i in 10:
+		var radial := Vector3.RIGHT.rotated(UP,2.4*i)
+		var side := radial.rotated(UP,PI*.5)
+		var h := _roll(.39,1.06)
+		var radius := _roll(.46,.89)
+		var tip := radial*radius + UP*h*.51
+		var stem := Vector3.DOWN*.06
+		var tint := _region[0].lerp(_region[1],_roll(.06,.43))
+		for j in range(1,6):
+			var t := j*.2
+			var point := (-UP*.06).lerp(tip,t) + UP*h*t*(1.-t)*1.8
+			var k := g.pos.size()
+			g.face(stem-side*.014,stem+side*.014,point+side*.014,point-side*.014,tint)
+			var pigment := tint.lightened(t*.16)
+			for sign_x:float in [-1.,1.]:
+				var blade := point + radial*.11 + side*_roll(.122,.20)*sign_x*(1.15-t*.73)
+				g.tri(stem,point,blade+UP*.044,pigment)
+			for m in range(k,g.pos.size()):
+				g.attr[m] = Vector2(clampf((g.pos[m].y+.05)*.6,.0,.55),.036)
+				g.nrm[m] = (UP+radial*.42).normalized()
+			stem = point
+	return g.bake()
+
+# A striated eroded basalt stack. Successive rings have different slopes
+# and offsets, so the rocks won't read as repeated low-poly spheres.
+func _outcrop(g:Carver, base:Vector3, span:Vector3, paint:Color, sides:int, coastal:=false) -> void:
+	var floor_ring := PackedVector3Array()
+	var crown := PackedVector3Array()
+	var waist := PackedVector3Array()
+	var lean := _radial() * _roll(.03,.13)
+	for i in sides:
+		var angle := (i+_roll(-.14,.14))*TAU/sides
+		var d := Vector3.RIGHT.rotated(UP,-angle) * _roll(.76,1.14)
+		var q := Vector3.UP * (1.+d.dot(lean)+_roll(-.05,.05))
+		floor_ring.append(base+(d*.89-UP*.61)*span)
+		waist.append(base+(d+q*_roll(.18,.65))*span)
+		var taper := _roll(.56,.88)
+		if coastal:
+			taper -= .16
+			q.y = .81+(q.y-1.)*.48
+		crown.append(base+(d*taper+q+lean)*span)
+	var top := base+(UP*(.96 if coastal else 1.01)+lean)*span
+	for i in sides:
+		var tint := paint.darkened(_roll(.08,.28))
+		var first := g.pos.size()
+		g.face(floor_ring[i-1],floor_ring[i],waist[i],waist[i-1],tint.darkened(.20))
+		g.tri(waist[i-1],waist[i],crown[i],tint)
+		g.tri(waist[i-1],crown[i],crown[i-1],tint.lightened(.043))
+		g.tri(crown[i-1],crown[i],top,paint)
+		if coastal:
+			for j in range(first,g.pos.size()):
+				var n := (g.pos[j]-base)/span
+				n.y = maxf(.0,n.y-.57)*3.21
+				g.nrm[j] = g.nrm[j].lerp(n.normalized(),.75).normalized()
+
+func _rocks(key:int) -> ArrayMesh:
+	var g := Carver.new()
+	match key:
+		0:
+			_outcrop(g,ORIGIN,Vector3(1.,1.1,.81),_colors[0],8)
+			for i in 7:
+				var p := _radial()*_roll(.51,1.02)
+				var color := _colors[0].lerp(_colors[1],_rand.randf())
+				_outcrop(g,p,Vector3(_roll(.21,.41),_roll(.21,1.1),_roll(.18,.41)),color,6)
+		1:
+			for i in 7:
+				var p := _radial()*_roll(.0,.83)
+				var s := _roll(.06,.31)
+				_outcrop(g,p,Vector3(s,s*_roll(.29,.84),s*.74),_colors[1].darkened(_roll(.04,.41)),5)
+		2:
+			_outcrop(g,ORIGIN,Vector3(1.13,1.,.99),_colors[0].darkened(.20),7,true)
+			for i in 3:
+				var p := _radial()*_roll(.35,.94)
+				_outcrop(g,p,Vector3(.71,_roll(.25,.67),.82),_colors[0].darkened(.32),5,true)
+	return g.bake()
+
+func _petals() -> ArrayMesh:
+	var g := Carver.new()
+	var petal := _region[5].lerp(_colors[3],.65).lightened(.2)
+	for i in 3:
+		var anchor := Vector3.RIGHT.rotated(UP,i*TAU/3.)*.61
+		var side := Vector3(.01,.035,.043)
+		var length_axis := Vector3(.096,-.02,.0)
+		var tag := Vector2(-1.-i,.26)
+		g.face(anchor-side,anchor+length_axis,anchor+side,anchor-length_axis,petal,tag)
+	return g.bake()
+
+# Tapered branches have dark undersides, a sunward lip and exposed cores.
+# Extend each joint inside the next cylinder so forked limbs meet properly.
+func _twig(g:Carver, a:Vector3, b:Vector3, base:float, tip:float, bark:Color, sides:=6) -> void:
+	var first := g.indices.size()
+	var axis := a.direction_to(b)
+	var v := axis.cross(UP if absf(axis.y)<.92 else Vector3.RIGHT).normalized()
+	var low := a-axis*base*.41
+	var high := b+axis*tip*.34
+	for i in sides:
+		var w := v.rotated(axis,-TAU/sides)
+		var pigment := bark.darkened(.08-.085*(w.y+v.y)+_roll(.0,.17))
+		g.face(low+v*base,low+w*base,high+w*tip,high+v*tip,pigment)
+		v = w
+	if base>=.16: g.retain(first)
+
+func _bough(g:Carver, foot:Vector3, span:float, height:float, tint:Color) -> void:
+	# The arrangement is deliberately asymmetric. Wind runs through fine
+	# leaf tips, not the main boughs. The orchard also sheds long catkins.
+	var first := g.pos.size()
+	var top := foot + UP*height*.79
+	var base := foot - UP*height*.72
+	var cells := 8
+	var waist := PackedVector3Array()
+	var ridge := PackedVector3Array()
+	for j in cells:
+		var d := Vector3.RIGHT.rotated(UP,-TAU*j/cells)
+		var edge := foot + d*_roll(.85,1.21)*span + UP*_roll(-.24,.02)*height
+		var lip := foot + d*_roll(.60,.91)*span + UP*_roll(.19,.64)*height
+		waist.append(edge)
+		ridge.append(lip)
+		var side := d.rotated(UP,PI*.5)
+		for k in 3:
+			var origin := edge.lerp(lip,k*.39)
+			var place := origin + side*_roll(-.37,.37)*span
+			var peak := place + d*_roll(.14,.37)*span + UP*_roll(-.24,.21)*height
+			var width := _roll(.16,.45)*span
+			var color := tint.lightened(_roll(-.13,.18))
+			g.tri(origin-side*width,peak,origin+side*.13,color,Vector2(0,-1.38))
+			g.tri(origin-UP*.24,peak,origin+UP*.14,color.lightened(.09),Vector2(0,-1.41))
+		if _chapter in [1,3] and _rand.randf()<.50:
+			var tail := edge-UP*_roll(.61,2.21)
+			for k in 6:
+				var v := edge.lerp(tail,k/6.)
+				var w := edge.lerp(tail,(k+1)/6.)
+				var width := side*_roll(.08,.21)
+				g.tri(v+width,v-width,w-UP*.26,tint.lightened(.057*k),Vector2(0,-1.-.25*k))
+				g.tri(v+d*.16,v-d*.11,w-UP*.26,tint.lightened(.053*k),Vector2(0,-1.-.25*k))
+	var body := g.indices.size()
+	for j in cells:
+		var underside := tint.darkened(_roll(.21,.39))
+		var sun := tint.lightened(_roll(.02,.11))
+		g.tri(base,waist[j],waist[j-1],underside,Vector2(0,-.25))
+		g.face(waist[j-1],waist[j],ridge[j],ridge[j-1],tint.darkened(_roll(.01,.36)),Vector2(0,-.54))
+		g.tri(top,ridge[j-1],ridge[j],sun,Vector2(0,-.83))
+
+	g.retain(body)
+	# Smooth only the broad crowns so individual twigs and hanging
+	# inflorescences still catch the sun as they move.
+	for j in range(first,g.pos.size()):
+		if g.attr[j].y<-.9: continue
+		var ray := (g.pos[j]-foot) / Vector3(span,height,span)
+		g.nrm[j] = g.nrm[j].lerp(ray.normalized(),.82).normalized()
+
+func _tree(variant:int) -> ArrayMesh:
+	var g := Carver.new()
+	var bark := _region[3]
+	var reach := _radial()
+	var lean := reach*_roll(.14,.38)
+	var knee := UP*1.28 + lean
+	var elbow := UP*2.56 - lean*1.14
+	var crown := UP*3.86 + _radial()*.43
+	var tail := UP*5.31 + reach*1.02
+	_twig(g,-UP*.37,knee,.84,.50,bark,9)
+	_twig(g,knee,elbow,.53,.44,bark,8)
+	_twig(g,elbow,crown,.44,.32,bark,8)
+	_twig(g,crown,tail,.35,.13,bark,7)
+	for i in 10:
+		var dir := Vector3.RIGHT.rotated(UP,2.3999*i)
+		var root := dir*_roll(.74,1.09) + UP*_roll(.02,.25)
+		var end := dir*_roll(1.36,2.2) - UP*_roll(.21,.51) + reach*.33
+		_twig(g,knee-dir*.11,root,.31,.24,bark)
+		_twig(g,root,end,.27,.044,bark,5)
+		_twig(g,root,.79*end+dir.rotated(UP,.71)*.55,.16,.038,bark,4)
+		if i%2:
+			_twig(g,root+UP*.11,knee+dir*.46,.115,.086,bark.lightened(.11),5)
+			_twig(g,knee+dir*.46,elbow+dir*.35,.084,.021,bark.lightened(.08),5)
+	var branch_count := 8 if variant==0 else 11
+	for i in branch_count:
+		var t := float(i)/branch_count
+		var radial := Vector3.RIGHT.rotated(UP,2.3999*i)
+		var along := radial.rotated(UP,PI*.5)
+		var start := elbow.lerp(tail,t) if t<.5 else crown.lerp(tail,2.*t-1.)
+		var fork := start + radial*_roll(.87,1.32) + UP*_roll(.31,1.04)
+		var tip := fork + radial*_roll(.26,1.52) + along*_roll(-.51,.51) + UP*_roll(.26,1.36)
+		var pigment := _region[4].lerp(_region[5],_roll(.0,.36)+t*.18)
+		_twig(g,start,fork,.24,.15,bark)
+		_twig(g,fork,tip,.16,.081,bark)
+		var spur := fork+along*_roll(.70,1.29)+UP*_roll(.39,1.21)
+		_twig(g,fork,spur,.13,.061,bark,5)
+		for j in 3:
+			var bud := tip if j%2 else spur
+			var knot := bud+UP*_roll(.18,.43)+_radial()*.53
+			var twine := knot+UP*_roll(.31,.85)+_radial()*.36
+			_twig(g,bud,knot,.088,.063,bark,5)
+			_twig(g,knot,twine,.068,.01,bark,4)
+			_twig(g,knot,twine+along*.64-UP*.24,.046,.005,bark,4)
+		if _chapter==2 and (i+variant)%5: continue
+		var s := .45 if _chapter==2 else _roll(.78,1.11)
+		_bough(g,tip+UP*.31,_roll(.92,1.56)*s,_roll(.71,1.24)*s,pigment)
+		if variant==1 or i%2==0:
+			_bough(g,spur+UP*.41,s*.88,s*.67,pigment.lightened(.05))
+	return g.bake()
+
+# A single pier remains of each vault. Keep the base inside its navigation
+# disc, and leave headroom beneath the projecting pieces of the arch.
+func _vault() -> ArrayMesh:
+	var g := Carver.new()
+	var stone := _colors[1]
+	var shadow := _colors[0].darkened(.28)
+	g.box(ORIGIN,Vector3(1.52,.52,1.52),shadow)
+	g.box(UP*.32,Vector3(1.46,.14,1.46),stone)
+	g.lathe(ORIGIN,.39,.32,.87,.53,stone,8)
+	g.lathe(ORIGIN,.71,2.38,.56,.48,shadow,8)
+	for i in 8:
+		var d := Vector3.RIGHT.rotated(UP,i*PI*.25)
+		g.lathe(d*.47,.62,2.33,.136,.088,stone,6)
+		g.lathe(d*.47,2.92,.17,.10,.18,stone,6)
+		g.lathe(d*.47,.75,.11,.14,.13,BRASS,6,METAL)
+		if i%2==0:
+			g.lathe(d*.61,.48,.58,.18,.16,shadow,6)
+			g.lathe(d*.61,1.06,.46,.17,.0,stone,6)
+	g.lathe(ORIGIN,3.04,.25,.64,.87,stone)
+	g.lathe(ORIGIN,3.29,.07,.87,.86,BRASS,8,METAL)
+	g.box(UP*3.47,Vector3(1.39,.22,1.46),shadow)
+	var span := Vector3.BACK*.41
+	for side:float in [-1.,1.]:
+		var pivot := Vector3(3.36*side,3.57,0)
+		var count := 7 if side>0. else 2
+		for i in count:
+			var a := Vector3(-side*cos(.147*i),sin(.147*i),0.)
+			var b := Vector3(-side*cos(.147*(i+.987)),sin(.147*(i+.987)),0.)
+			var lo := pivot + a*2.71
+			var hi := pivot + b*2.71
+			var edge := pivot + a*3.46
+			var end := pivot + b*3.46
+			var color := stone.darkened(.03 if i%2 else .16)
+			g.face(lo+span,hi+span,end+span,edge+span,color)
+			g.face(lo-span,edge-span,end-span,hi-span,color)
+			g.face(edge+span,end+span,end-span,edge-span,stone)
+			g.face(lo-span,hi-span,hi+span,lo+span,shadow)
+			g.face(hi+span,hi-span,end-span,end+span,shadow)
+			for sign_z:float in [-1.,1.]:
+				var d := span*sign_z
+				g.rod(lo+d,hi+d,.084,shadow,Vector2.ZERO,6)
+				g.rod(edge+d,end+d,.062,BRASS,METAL)
+				if i%2:
+					g.rod(lo.lerp(edge,.48)+d,hi.lerp(end,.48)+d,.026,INLAY,METAL)
+	# A weathered pennant trails off the last intact voussoir.
+	var hook := Vector3(1.81,5.93,.12)
+	g.rod(hook-Vector3.RIGHT*.42,hook+Vector3.RIGHT*.44,.045,BRASS,METAL)
+	for i in 3:
+		var point := hook+Vector3.RIGHT*(i-1)*.23
+		for j in 8-i:
+			var wind := Vector2(.1,-.02-.08*j)
+			var tip := point + Vector3(.077+.067*sin(j*1.4),-.23,.041*cos(j*.86))
+			var width := Vector3.RIGHT*.113
+			var cloth := Color("8e3825") if i!=1 else Color("cf9039")
+			g.face(point-width,point+width,tip+width,tip-width,cloth,wind)
+			point = tip
+	return g.bake()
 
 func _card(pigment:Color, angle:float) -> ArrayMesh:
 	var g := Carver.new()
@@ -325,89 +924,6 @@ func _card(pigment:Color, angle:float) -> ArrayMesh:
 	g.face(-x+y, x+y, x-y, -x-y, Color.WHITE)
 	g.attr = PackedVector2Array([Vector2.ZERO,Vector2.RIGHT,Vector2.ONE,Vector2.DOWN])
 	g.col.fill(pigment)
-	return g.bake()
-
-func _tile(i:int) -> ArrayMesh:
-	var g := Carver.new()
-	var pigment := _colors[0].lightened((i-2)*.025)
-	if i==0:
-		pigment = _colors[0].darkened(.14)
-	var v := []
-	for j in 4:
-		var corner := Vector3.RIGHT.rotated(UP,-PI*.5*j)
-		var next := corner.rotated(UP,-PI*.5)
-		v.append((corner + next) * .496 - next * _rand.randf_range(.015,.13))
-		v.append((corner + next) * .496 - corner * _rand.randf_range(.015,.13))
-	for j in v.size():
-		var a:Vector3 = v[j]
-		var b:Vector3 = v[(j+1)%v.size()]
-		# Short bevel catches horizontal light. The sunken grout is continuous.
-		g.tri(ORIGIN,a*.976,b*.976,pigment)
-		g.face(a*.976,a-UP*.034,b-UP*.034,b*.976,pigment.darkened(.14))
-	return g.bake()
-
-# The lip, coping, drain grate and trim all face positive Z.
-func _quay() -> ArrayMesh:
-	var g := Carver.new()
-	g.box(Vector3(0,-2.4,-.36),Vector3(1.,4.4,.7),SEA_WALL.darkened(.27))
-	g.box(Vector3(0,-.24,-.22),Vector3(.989,.40,.83),_colors[1])
-	g.box(Vector3(0,.001,-.22),Vector3(.98,.106,.73),_colors[1].darkened(.1))
-	g.box(Vector3(0,.061,-.42),Vector3(1.,.018,.048),GOLD,METAL)
-	g.box(Vector3(0,.064,-.16),Vector3(.18,.018,.18),BRASS,METAL,PI*.25)
-	g.box(Vector3(0,.077,-.16),Vector3(.07,.015,.07),INLAY,METAL,PI*.25)
-	g.box(Vector3(0,-.53,-.14),Vector3(.97,.16,.49),BRASS,METAL)
-	for j in 2:
-		g.box(Vector3(.5*j-.25,-.98,.02),Vector3(.1,.76,.22),_colors[1].darkened(.32))
-	g.box(Vector3(0,-1.46,-.24),Vector3(.996,.22,.7),_colors[1].darkened(.3))
-	g.box(Vector3(0,-1.64,-.24),Vector3(.982,.17,.59),GOLD,METAL)
-	return g.bake()
-
-func _rose() -> ArrayMesh:
-	var g := Carver.new()
-	var s := Vector3.UP*.003
-	var under := _colors[1].lerp(_colors[0],.34)
-	var gold := GOLD.lerp(_colors[1],.31)
-	for radius in [5.03,4.38,3.8,1.91,1.44]:
-		g.band(s,radius,.12,under,80,.0,TAU,Vector2.ZERO)
-		g.band(s+UP*.003,radius,.038,gold,80)
-	g.band(s,4.91,.52,_colors[0].darkened(.18),80,.0,TAU,Vector2.ZERO)
-	for j in 32:
-		var angle := TAU*j/32.
-		var a := Vector3.RIGHT.rotated(UP,-angle)
-		var b := a.rotated(UP,-PI*.5)
-		var p := a*4.65 + UP*.012
-		var size := .23 if j%4==0 else .11
-		g.face(p+a*size,p+b*size*.69,p-a*size,p-b*size*.69,gold,METAL)
-		if j%4==0:
-			g.face(p+a*.13+UP*.005,p+b*.09+UP*.005,p-a*.13+UP*.005,p-b*.09+UP*.005,IRON,METAL)
-		if j%4==0:
-			# Interlaced pointed arches radiate out of the center.
-			for k:int in [-1,1]:
-				var v0 := 1.90*a + .65*k*b + s
-				for h in 8:
-					var t := (h+1)*.125
-					var v1 := a*lerpf(1.9,4.28,t) + .65*k*b*(1.+.57*t-1.57*t*t) + s
-					g.face(v0,v1,v1+b*.07*k,v0+b*.07*k,under,METAL*.56)
-					v0 = v1
-			g.tri(2.52*a+s,2.19*a+.12*b+s,2.19*a-.12*b+s,gold,METAL)
-		if j%2==0:
-			var length := 1.32 if j%4==0 else .82
-			g.tri(.29*a+s-.16*b,length*a+s,.29*a+s+.16*b,under,METAL*.5)
-			g.tri(.29*a+s+UP*.003-.16*b,length*a+s+UP*.003,.29*a+s+UP*.003,gold,METAL)
-	g.band(s,.38,.134,gold,16)
-	for i in 8:
-		var angle := TAU*i/8.
-		g.band(s,5.45,.054,under,8,angle+.12,PI*.25-.24,METAL*.62)
-		g.band(s,5.61,.034,under,8,angle+.12,PI*.25-.24,METAL*.54)
-	return g.bake()
-
-# Parallel strips on a bridge, 1 m long with a central stud.
-func _viaduct() -> ArrayMesh:
-	var g := Carver.new()
-	for side:int in [-1,1]:
-		g.box(Vector3(side*2.18,.004,0),Vector3(.16,.011,1.),_colors[1])
-		g.box(Vector3(side*2.18,.014,0),Vector3(.035,.011,1.),GOLD,METAL)
-		g.box(Vector3(side*1.98,.008,0),Vector3(.094,.01,.094),GOLD,METAL,PI*.25)
 	return g.bake()
 
 func _lantern() -> ArrayMesh:
@@ -453,26 +969,6 @@ func _pillar(broken:bool) -> ArrayMesh:
 			g.box(Vector3.RIGHT.rotated(UP,a)*.29 + UP*1.268,Vector3(.3,.142,.32),stone.darkened(.31),Vector2.ZERO,a)
 	return g.bake()
 
-func _plants() -> ArrayMesh:
-	var g := Carver.new()
-	var green := _colors[2]
-	for j in 23:
-		var d := Vector3.RIGHT.rotated(UP,j*2.399)
-		var side := d.rotated(UP,PI*.5)
-		var length := _rand.randf_range(.4,.86)
-		var tall := _rand.randf_range(.42,1.2)
-		var v0 := d*.10-UP*.02
-		var mid := d*length*.46+UP*tall*.52
-		var tip := d*length+UP*tall*(1.1-length*.74)
-		var width := _rand.randf_range(.054,.136)
-		var tint := green.darkened(_rand.randf_range(.0,.36))
-		g.tri(v0,mid+side*width,mid-side*width,tint.darkened(.26),Vector2(0,-.33))
-		g.tri(mid-side*width,mid+side*width,tip,tint,Vector2(0,-.59))
-		if j%4 == 0:
-			var p := tip+UP*.05
-			g.lathe(p,.0,.071,.063,.04,_colors[3],4,Vector2(.0,.35))
-	return g.bake()
-
 func _scatter() -> ArrayMesh:
 	var g := Carver.new()
 	for j in 15:
@@ -483,431 +979,6 @@ func _scatter() -> ArrayMesh:
 		var s := _rand.randf_range(.038,.157)
 		var col := _colors[1] if j%3 else _colors[3].darkened(.16)
 		g.face(p-d*s,p-side*s*.41,p+d*s,p+side*s*.49,col)
-	return g.bake()
-
-func _beacon() -> ArrayMesh:
-	var g := Carver.new()
-	g.lathe(ORIGIN,-4.,4.2,.42,.41,SEA_WALL)
-	g.lathe(ORIGIN,.2,.09,.46,.46,BRASS,8,METAL)
-	g.lathe(ORIGIN,.29,.58,.39,.33,_colors[1])
-	g.lathe(ORIGIN,.87,.126,.36,.39,IRON,8,METAL)
-	g.lathe(ORIGIN,.996,.08,.41,.42,GOLD,8,METAL)
-	return g.bake()
-
-func _cable() -> ArrayMesh:
-	var g := Carver.new()
-	var v := ORIGIN
-	for j in range(1,9):
-		var w := Vector3(j*.125,-.33*sin(PI*j*.125),.0)
-		g.rod(v,w,.028,BRASS,METAL,4)
-		v = w
-	return g.bake()
-
-func _ogive(g:Carver, p:Vector3, half_width:float, height:float, thick:float, c:Color, tag:Vector2) -> void:
-	for side:int in [-1,1]:
-		var v := p+Vector3.RIGHT*half_width*side
-		for j in range(1,8):
-			var t := j/7.
-			var w := p+Vector3((1.-t*t)*half_width*side,height*(1.47*t-.47*t*t),.0)
-			g.rod(v,w,thick,c,tag,5)
-			v = w
-
-func _arcade() -> ArrayMesh:
-	var g := Carver.new()
-	var dark := _colors[0].darkened(.33)
-	for side:int in [-1,1]:
-		var p := Vector3.RIGHT*3.06*side
-		g.lathe(p,-4.6,1.62,.87,.72,SEA_WALL)
-		g.lathe(p,-2.98,.28,.83,.81,BRASS,8,METAL)
-		g.lathe(p,-2.7,6.73,.55,.46,dark)
-		g.lathe(p,4.03,.24,.46,.77,_colors[1])
-		g.lathe(p,4.27,.13,.77,.77,GOLD,8,METAL)
-		g.lathe(p,4.4,.32,.77,.56,dark)
-		g.lathe(p,4.72,2.46,.56,.00,IRON)
-		g.lathe(p,6.91,.73,.114,.0,GOLD,6,METAL)
-		for j in 4:
-			var d := Vector3.RIGHT.rotated(UP,PI*.25+PI*.5*j)
-			g.lathe(p+d*.51,-2.7,6.77,.14,.09,_colors[1])
-			g.lathe(p+d*.51,3.74,.14,.16,.16,BRASS,6,METAL)
-		g.rod(p+Vector3.BACK*.62-UP*1.8,p+Vector3.BACK*.62+UP*3.,.04,_colors[6],LIT)
-	# The high camera can see the source of each cascade at the far zoom.
-	g.box(Vector3(0,4.04,-.21),Vector3(5.92,.5,.89),dark)
-	g.box(Vector3(0,4.34,-.21),Vector3(6.09,.12,1.03),BRASS,METAL)
-	g.box(Vector3(0,3.84,.21),Vector3(5.78,.093,.15),GOLD,METAL)
-	for i in range(-3,4):
-		g.box(Vector3(i*.72,4.05,.26),Vector3(.22,.21,.11),_colors[6],LIT)
-	_ogive(g,UP*3.98,3.05,4.36,.36,dark,Vector2.ZERO)
-	_ogive(g,UP*3.98+Vector3.BACK*.32,3.05,4.36,.066,GOLD,METAL)
-	_ogive(g,UP*3.95,2.56,3.59,.09,_colors[1],Vector2.ZERO)
-	for side:int in [-1,1]:
-		_ogive(g,Vector3(side*1.28,3.95,0),1.28,1.92,.086,BRASS,METAL)
-	g.lathe(ORIGIN,8.0,1.25,.31,.0,GOLD,6,METAL)
-	g.rod(UP*3.95,UP*6.24,.075,BRASS,METAL)
-	g.lathe(ORIGIN,3.14,.8,.012,.23,GOLD,6,METAL)
-	g.lathe(ORIGIN,6.24,.66,.39,.0,_colors[6],6,LIT)
-	return g.bake()
-
-func _spire() -> ArrayMesh:
-	var g := Carver.new()
-	var stone := _colors[0].darkened(.23)
-	g.lathe(ORIGIN,-5.,2.,2.55,2.,SEA_WALL)
-	g.lathe(ORIGIN,-3.,8.2,1.84,1.58,stone)
-	g.lathe(ORIGIN,5.2,.47,1.58,1.99,_colors[1])
-	g.lathe(ORIGIN,5.67,.26,2.02,2.02,BRASS,8,METAL)
-	g.lathe(ORIGIN,5.93,.25,2.03,1.92,IRON)
-	g.lathe(ORIGIN,6.18,3.65,1.82,1.48,stone)
-	g.lathe(ORIGIN,9.83,.5,1.48,1.92,_colors[1])
-	g.lathe(ORIGIN,10.33,.28,2.02,2.02,GOLD,8,METAL)
-	g.lathe(ORIGIN,10.61,4.,2.01,.18,IRON)
-	g.lathe(ORIGIN,14.61,1.56,.24,.0,GOLD,6,METAL)
-	for i in 8:
-		var d := Vector3.RIGHT.rotated(UP,i*PI*.25)
-		var p := d*1.84
-		g.lathe(p,-3.,8.65,.31,.174,_colors[1])
-		g.lathe(p,6.18,1.53,.25,.0,BRASS,5,METAL)
-		var q := d.rotated(UP,PI*.125)*1.61
-		g.rod(q+UP*6.8,q+UP*9.25,.115,LAMP,LIT)
-		g.rod(q*1.04+UP*.54,q*1.04+UP*3.82,.087,LAMP,LIT)
-		g.rod(d*2.+UP*10.59,d*.18+UP*14.61,.061,BRASS,METAL)
-	return g.bake()
-
-func _pave() -> void:
-	var covered := {}
-	var posts := {}
-	for pos:Vector2i in _cells:
-		if not covered.has(pos):
-			# Bridges are inserted after rooms. Mark both cells of a wide
-			# stone, so a previously laid tile can never be paved over.
-			covered[pos] = true
-			var width := 1
-			if _cells.has(pos+Vector2i.RIGHT) and not covered.has(pos+Vector2i.RIGHT) and _rand.randf()<.66:
-				covered[pos+Vector2i.RIGHT] = true
-				width = 2
-			var key := _pavers[_rand.randi_range(0,_pavers.size()-1)]
-			var center := Vector3(pos.x+width*.5,-.004,pos.y+.5)
-			_place(key,center,PI*(_rand.randi()%2),Vector3(width,1.,1.))
-		for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-			if _cells.has(pos+d):
-				continue
-			var outward := Vector3(d.x,0,d.y)
-			var center := Vector3(pos.x+.5,0,pos.y+.5) + outward*.5
-			var yaw := atan2(outward.x,outward.z)
-			_place("quay",center,yaw)
-			# Bridge ends have their own lighting and rails. Leave broken
-			# ends unobstructed so they can be joined by ice during a fight.
-			if _bridges.has(pos):
-				continue
-			if _rand.randf() < [.27,.88,.08,.08,.19,.15][_chapter]:
-				_place("plants",center+outward*.018,yaw,Vector3.ONE*_rand.randf_range(.67,1.4))
-			if _rand.randf() < .09:
-				_place("scatter",center-outward*_rand.randf_range(1.4,1.82),yaw)
-			# Every four metres of uninterrupted parapet, sling bronze rope.
-			var along := Vector2i(d.y,-d.x)
-			if (pos.x+pos.y)%4==0 and _cells.has(pos+along) and _cells.has(pos-along):
-				var clear := true
-				for i in range(-1,6):
-					if _bridges.has(pos+along*i) or _cells.has(pos+along*i+d) or not _cells.has(pos+along*i):
-						clear = false
-						break
-				if clear:
-					var start := center+outward*.23
-					_place("cable",start+UP*.79,yaw,Vector3(4.,1.,1.))
-					var end := start + Vector3(along.x,0.,along.y)*4.
-					for post:Vector3 in [start,end]:
-						if not posts.has(post):
-							posts[post] = true
-							_place("beacon",post,yaw)
-							if _rand.randf()<.26:
-								_lamp(post+UP*1.07)
-
-func _lamp(base:Vector3) -> void:
-	_place("lantern",base)
-	_place("halo",base+Vector3(.0,.62,.31),.0,Vector3.ONE*3.5)
-	_place("light_pool",Vector3(base.x,.092,base.z),.0,Vector3.ONE*5.8)
-
-func _decorate(rects:Array, blocks:Array) -> void:
-	for r:Rect2 in rects:
-		var center := Vector3(r.get_center().x,0,r.get_center().y)
-		if r.size.x>=14 and r.size.y>=14:
-			if r == rects.front() and _chapter == 0:
-				_place("rose",center)
-			elif r.position.y <= _bounds.position.y or r == rects.front():
-				_place("sigil",center)
-				_place("frieze",center,.25*PI)
-			elif _rand.randf() < .53:
-				_place("frieze",center)
-			else:
-				_place("sigil",center,PI*.25, Vector3.ONE*.73)
-			for j in 12:
-				var a := Vector3.RIGHT.rotated(UP,TAU*j/12.)
-				_place("scatter",center+a*_rand.randf_range(6.1,8.63),_rand.randf()*TAU)
-			for j in 72:
-				var p := center+Vector3(_rand.randf_range(-12.,12.),_rand.randf_range(.23,4.8),_rand.randf_range(-11.,11.))
-				_place("drift",p,.0,Vector3.ONE*_rand.randf_range(.075,.26))
-		elif r.size.x>=6 and r.size.y>=6:
-			var vertical := r.size.y>r.size.x
-			var along := Vector3.BACK if vertical else Vector3.RIGHT
-			var count := maxi(1,roundi(maxf(r.size.x,r.size.y))-2)
-			for j in count:
-				_place("viaduct",center+along*(j-(count-1)*.5),.0 if vertical else PI*.5)
-			for side:int in [-1,1]:
-				var pier := center+along.rotated(UP,PI*.5)*side*3.39
-				_place("cable",pier-along*3.42+UP*.79,-PI*.5 if vertical else .0,Vector3(6.84,1.,1.))
-				for end:int in [-1,1]:
-					var p := pier + along * end * 3.42
-					_place("beacon",p)
-					_lamp(p+UP*1.07)
-		else:
-			var along := Vector3.BACK if r.size.y < r.size.x else Vector3.RIGHT
-			for side:int in [-1,1]:
-				var p := center+along.rotated(UP,PI*.5)*side*3.39
-				_place("beacon",p)
-				_lamp(p+UP*1.07)
-	for block:Vector3 in blocks:
-		var p := Vector3(block.x,0,block.z)
-		var wide := Vector3(block.y,1.,block.y)
-		var broken := _rand.randf()<.42
-		match _chapter:
-			0,1:
-				_place("stump" if broken else "pillar",p,.25*PI,wide)
-				if not broken:
-					_lamp(p+UP*1.92)
-			2:
-				_place("kiln",p,.0,wide)
-				_place("light_pool",p+UP*.097,.0,Vector3.ONE*6.2)
-				_place("halo",p+UP*2.33,.0,Vector3.ONE*2.7)
-			3:
-				_place("pipes",p,.0,wide)
-			4:
-				_place("prism",p,.0,wide)
-			5:
-				_place("bell",p,.0,wide)
-		for j in (6 if _chapter==1 else 3):
-			var a := _rand.randf()*TAU
-			_place("plants",p+Vector3.RIGHT.rotated(UP,a)*block.y*.83,a,Vector3.ONE*_rand.randf_range(.67,1.2))
-		_place("scatter",p,_rand.randf()*TAU,Vector3.ONE*1.5)
-
-func _surround() -> void:
-	# Place the tallest architecture on the north and side horizons, away
-	# from the south edge where it would obscure the player's footing.
-	if _chapter==5:
-		var bell_pos := Vector3(.0,-1.05,_bounds.position.y-3.53)
-		_place("bell",bell_pos,.0,Vector3.ONE*2.9)
-		_place("frame",bell_pos)
-	for x in range(int(_bounds.position.x)-12,int(_bounds.end.x)+12,7):
-		var z := int(_bounds.position.y)
-		while z<_bounds.end.y and not _cells.has(Vector2i(x,z)):
-			z += 1
-		if z>=_bounds.end.y:
-			continue
-		var base := Vector3(x,0,z-6)
-		# Inset corners can have a path immediately to one side.
-		if not _coast_clear(base,4,12):
-			continue
-		if _chapter==5 and z==int(_bounds.position.y) and absf(x)<8.:
-			continue
-		if _chapter==1:
-			_place("orchard",base+Vector3.BACK*1.21,_rand.randf()*TAU)
-		else:
-			_place("arcade",base)
-			_falls(base,0.)
-		var steeple := base-Vector3.BACK*_rand.randf_range(7.,13.)
-		if _coast_clear(steeple,5,22):
-			_place("spire",steeple,0.,Vector3.ONE*_rand.randf_range(.94,1.6))
-	for side:int in [-1,1]:
-		for z in range(int(_bounds.position.y)-5,int(_bounds.end.y)+6,7):
-			var x := int(_bounds.position.x) if side==-1 else int(_bounds.end.x)-1
-			while x>=_bounds.position.x and x<_bounds.end.x and not _cells.has(Vector2i(x,z)):
-				x -= side
-			if x<_bounds.position.x or x>=_bounds.end.x:
-				continue
-			var pos := Vector3(x+.5+side*6.,0.,z)
-			if not _coast_clear(pos,4,10):
-				continue
-			var angle := -side*PI*.5
-			var base := pos+Vector3.RIGHT*side*_rand.randf_range(6.,11.)
-			if _coast_clear(base,4,16):
-				_place("spire",base,angle,Vector3.ONE*_rand.randf_range(.78,1.14))
-			if _chapter==1:
-				_place("orchard",pos-Vector3.RIGHT*side*1.72,_rand.randf()*TAU,Vector3.ONE*_rand.randf_range(.89,1.26))
-			elif _rand.randf()<.77:
-				_place("arcade",pos,angle)
-				_falls(pos,angle)
-			else:
-				_place("spire",pos,angle,Vector3.ONE*.54)
-
-# The camera looks north. Tall structures in an inlet must not occlude
-# another walkway behind them, even when approaching it across a bridge.
-func _coast_clear(p:Vector3, half_width:int, clearance:int) -> bool:
-	for x in range(floori(p.x)-half_width,ceili(p.x)+half_width):
-		for z in range(floori(p.z)-clearance,ceili(p.z)+4):
-			if _cells.has(Vector2i(x,z)):
-				return false
-	return true
-
-func _falls(base:Vector3, yaw:float) -> void:
-	_place("cascade",base+UP*.04,yaw,Vector3(5.67,7.74,1.))
-	for j in 4:
-		var p := base+Vector3(j*1.28-1.92,-3.59,.31).rotated(UP,yaw)
-		_place("spray",p,.0,Vector3.ONE*5.56)
-
-func _sea() -> void:
-	var ocean := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = _bounds.size + Vector2.ONE*124.
-	ocean.mesh = plane
-	ocean.position = Vector3(_bounds.get_center().x,-3.72,_bounds.get_center().y)
-	ocean.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := ShaderMaterial.new()
-	mat.shader = TIDE
-	mat.set_shader_parameter("grain", BASALT)
-	mat.set_shader_parameter("district", _occlusion)
-	mat.set_shader_parameter("region", _map)
-	mat.set_shader_parameter("deep",_colors[4])
-	mat.set_shader_parameter("shallow",_colors[5])
-	mat.set_shader_parameter("crest",_colors[6])
-	ocean.material_override = mat
-	add_child(ocean)
-	# The grout sits directly beneath the cut faces of the flags.
-	var grout := StandardMaterial3D.new()
-	grout.albedo_color = _colors[0].darkened(.78)
-	var g := Carver.new()
-	for cell:Vector2i in _cells:
-		var p := Vector3(cell.x,-.042,cell.y)
-		g.face(p,p+Vector3.RIGHT,p+Vector3.RIGHT+Vector3.BACK,p+Vector3.BACK,Color.WHITE)
-	var base := MeshInstance3D.new()
-	base.mesh = g.bake()
-	base.material_override = grout
-	base.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(base)
-
-# District marks are inlaid into the same cut stone. Arrival and departure
-# courts carry the full district emblem. Side courts carry a broken frieze.
-func _frieze() -> ArrayMesh:
-	var g := Carver.new()
-	var brass := GOLD.lerp(_colors[1],.44)
-	var grey := _colors[1].lerp(_colors[0],.32)
-	var p := UP*.004
-	for i in 4:
-		var axis := Vector3.RIGHT.rotated(UP,PI*.5*i)
-		var cross := axis.rotated(UP,PI*.5)
-		for d:float in [5.15,5.36]:
-			var corner := (axis+cross)*d+p
-			g.face(corner,corner-axis*3.1,corner-axis*3.1+cross*.065,corner+cross*.065,grey)
-			g.face(corner,corner-cross*3.1,corner-cross*3.1+axis*.065,corner+axis*.065,grey)
-		var j := (axis+cross)*5.24 + p+UP*.003
-		g.face(j+axis*.66,j+cross*.66,j-axis*.66,j-cross*.66,brass,METAL)
-		j+= UP*.004
-		g.face(j+axis*.49,j+cross*.49,j-axis*.49,j-cross*.49,_colors[0].darkened(.26))
-		j+= UP*.004
-		g.face(j+axis*.18,j+cross*.18,j-axis*.18,j-cross*.18,brass,METAL)
-		g.band(p,4.57,.15,grey,13,PI*.5*i+.25,PI*.5-.5,Vector2.ZERO)
-		g.band(p,4.23,.063,brass,13,PI*.5*i+.25,PI*.5-.5)
-		g.band(p,4.1,.037,brass,13,PI*.5*i+.25,PI*.5-.5)
-	return g.bake()
-
-func _sigil() -> ArrayMesh:
-	var g := Carver.new()
-	var p := UP*.006
-	var brass := GOLD.lerp(_colors[1],.32)
-	var subtle := _colors[1].lerp(_colors[0],.39)
-	match _chapter:
-		0:
-			# A capstan's six spokes and twisted rope.
-			for j in 6:
-				var arm := Vector3.RIGHT.rotated(UP,PI*j/3.)
-				var side := arm.rotated(UP,PI*.5)
-				g.face(p+arm*.8-side*.13,p+arm*3.39-side*.14,p+arm*3.39+side*.14,p+arm*.8+side*.13,subtle)
-				g.face(p+arm*3.38-side*.23,p+arm*3.71-side*.23,p+arm*3.71+side*.23,p+arm*3.38+side*.23,brass,METAL)
-			g.band(p,1.28,.19,brass,24)
-			g.band(p,2.98,.34,subtle,32)
-		1:
-			# Flower of the orchard, repeated overlapping vesicas.
-			for j in 6:
-				var center := Vector3.RIGHT.rotated(UP,PI*j/3.)*1.97
-				g.band(center+p,1.98,.104,subtle,42,.0,TAU,Vector2.ZERO)
-				g.band(center+p+UP*.002,1.82,.038,brass,42)
-			g.band(p,1.98,.09,brass)
-		2:
-			# Foundry wheel.
-			for j in 24:
-				var axis := Vector3.RIGHT.rotated(UP,j*PI/12.)
-				var cross := axis.rotated(UP,PI*.5)
-				g.face(p+axis*3.62-cross*.28,p+axis*3.99-cross*.21,p+axis*3.99+cross*.21,p+axis*3.62+cross*.28,brass,METAL)
-				if j%3==0:
-					g.face(p+axis*1.46-cross*.19,p+axis*3.29-cross*.30,p+axis*3.29+cross*.30,p+axis*1.46+cross*.19,subtle)
-			g.band(p,3.62,.33,brass)
-			g.band(p,1.51,.26,brass,24)
-		3:
-			# Ripples traced by four falling streams.
-			for j in 4:
-				var center := Vector3.RIGHT.rotated(UP,PI*j*.5)*2.26
-				for size in [1.73,1.48,1.11,.41]:
-					g.band(center+p,size,.058,brass,32)
-			g.band(p,.88,.24,subtle,24,.0,TAU,Vector2.ZERO)
-		4:
-			# Two square panes making an eight-point window.
-			for j in 8:
-				var a := PI*.25*j
-				if j<2:
-					g.band(p,4.14,.087,brass,4,a)
-					g.band(p,3.84,.13,subtle,4,a,TAU,Vector2.ZERO)
-				var center := Vector3.RIGHT.rotated(UP,a)*1.85
-				g.band(center+p,.78,.15,subtle,4,a)
-			g.band(p,1.27,.084,brass,8)
-		5:
-			# A clock face with hour and minute hands.
-			g.band(p,4.08,.15,brass,60)
-			for j in 60:
-				var axis := Vector3.RIGHT.rotated(UP,j*PI/30.)
-				var cross := axis.rotated(UP,PI*.5)
-				var length := 3.21 if j%5==0 else 3.65
-				var size := .08 if j%5==0 else .029
-				g.face(p+axis*length-cross*size,p+axis*3.87-cross*size,p+axis*3.87+cross*size,p+axis*length+cross*size,brass,METAL)
-			for a in [1.51,2.65]:
-				var axis := Vector3.RIGHT.rotated(UP,a)
-				var cross := axis.rotated(UP,PI*.5)
-				var length := 3.36 if a<2. else 2.24
-				g.face(p-axis*.84,p+cross*.18,p+axis*length,p-cross*.18,brass,METAL)
-			g.band(p+UP*.003,.62,.16,brass,24)
-	g.band(p,4.42,.071,subtle,64,.0,TAU,Vector2.ZERO)
-	g.band(p,4.59,.034,brass,64)
-	return g.bake()
-
-# A crooked tree with radial sprays of rose and peach. Its trunk grows out
-# of the flooded garden, well beyond the traversable platform.
-func _orchard() -> ArrayMesh:
-	var g := Carver.new()
-	var bark := Color("5e4346")
-	g.rod(UP*-4.7,Vector3(.3,1.,.04),.42,bark)
-	g.rod(Vector3(.3,.76,.04),Vector3(-.33,2.15,.0),.34,bark)
-	for j in 8:
-		var radial := Vector3.RIGHT.rotated(UP,2.39996*j)
-		var along := radial.rotated(UP,PI*.5)
-		var base := Vector3(-.3,1.96,.0)
-		var elbow := base+radial*_rand.randf_range(.75,1.5)+UP*_rand.randf_range(.64,1.46)
-		var end := elbow+radial*_rand.randf_range(.69,1.64)+UP*_rand.randf_range(.12,.93)
-		if j==7:
-			end = base+UP*3.66
-		g.rod(base,elbow,.21,bark)
-		g.rod(elbow,end,.14,bark)
-		for k in 3:
-			var tip := end+along*(k-1)*.68+UP*_rand.randf_range(-.3,.56)
-			var color := _colors[3].lerp(Color("fff6c2"),_rand.randf_range(.01,.55)).darkened(_rand.randf_range(.0,.43))
-			var width := _rand.randf_range(.71,1.28)
-			g.lathe(tip,-.42,.48,width*.28,width,color.darkened(.3),6,Vector2(0,-.48),false)
-			g.lathe(tip,.06,.58,width,width*.51,color,6,Vector2(0,-.48))
-			for leaf in 6:
-				var a := Vector3.RIGHT.rotated(UP,PI*leaf/3.)
-				var b := a.rotated(UP,PI*.5)
-				var stalk := tip + a*width*.86
-				var petal := stalk+a*.43-UP*_rand.randf_range(.31,.88)
-				g.tri(stalk-b*.26,stalk+b*.26,petal,color.lightened(.22),Vector2(0,-1.6))
-		for k in 3:
-			var leaf := end+radial*_rand.randf_range(.4,1.4)+along*_rand.randf_range(-1.33,1.33)
-			var height := _rand.randf_range(1.15,2.48)
-			g.rod(leaf,leaf-UP*height,.017,BRASS,METAL,3)
-			g.lathe(leaf,-height,.29,.084,.084,Color("ffaf59"),4,LIT)
 	return g.bake()
 
 func _kiln() -> ArrayMesh:
@@ -966,24 +1037,6 @@ func _prism() -> ArrayMesh:
 		var d := Vector3.RIGHT.rotated(UP,(j+.5)*PI/3.)*.76
 		g.lathe(d,.4,.41,.11,.12,GOLD,6,METAL)
 		g.lathe(d,.81,.42,.128,.0,INLAY,6,METAL)
-	return g.bake()
-
-func _bell_frame() -> ArrayMesh:
-	var g := Carver.new()
-	for side:int in [-1,1]:
-		var p := Vector3(side*3.9,0,0)
-		g.lathe(p,-3.6,10.42,.74,.48,IRON)
-		g.lathe(p,6.82,.14,.63,.63,GOLD,8,METAL)
-		g.lathe(p,6.96,2.46,.49,.0,BRASS,8,METAL)
-		for h in [1.32,2.36,5.74]:
-			g.lathe(p,h,.16,.72,.72,GOLD,8,METAL)
-		g.rod(p+UP*3.68,p*.35+UP*6.32,.17,BRASS,METAL)
-		g.rod(p+UP*3.56,p*.35+UP*6.18,.084,INLAY,METAL)
-		g.lathe(p,1.48,.88,.62,.62,LAMP,8,LIT)
-	g.box(UP*6.42,Vector3(8.96,.54,.64),IRON)
-	g.box(UP*6.67,Vector3(9.08,.11,.71),GOLD,METAL)
-	g.box(UP*6.17,Vector3(9.08,.11,.71),GOLD,METAL)
-	_ogive(g,UP*6.61,3.97,3.26,.24,GOLD,METAL)
 	return g.bake()
 
 func _bell() -> ArrayMesh:

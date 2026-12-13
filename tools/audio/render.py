@@ -256,7 +256,11 @@ def staff():
     save("bell", mix, level=0.098)
 
 
-def effects():
+LANDSCAPES = {"orchard", "kiln", "cavern", "glass", "summit"}
+ADDITIONS = LANDSCAPES | {"crab", "hart", "drake", "manta", "weaver", "stride"}
+
+
+def effects(added=False):
     tones = {
         "fire": 50,
         "lightning": 69,
@@ -270,11 +274,13 @@ def effects():
     }
     for path in sorted((ROOT / "masters").glob("*.mp3")):
         name = path.stem
+        if (name in ADDITIONS) != added:
+            continue
         s, rate = sf.read(path, always_2d=True)
         assert SR == rate
         if s.shape[1] == 1:
             s = np.repeat(s, 2, axis=1)
-        if name == "harbor":
+        if name == "harbor" or name in LANDSCAPES:
             n = int(0.4 * SR)
             x = np.linspace(0, 1, n)[:, None]
             s[-n:] = s[-n:] * (1 - x) + s[:n] * x
@@ -292,13 +298,16 @@ def effects():
             place(mix, bell(tone + 7, 0.64), 0.033, 0.64, 0.28)
         if name in ("earth", "fire", "lightning", "hurt", "kill", "void"):
             place(mix, drum(81)[: int(0.52 * SR)], 0.012, 0.87)
-        chapel(mix, 1.2, 0.27, False)
+        chapel(mix, min(1.2, len(mix) / SR), 0.27, False)
         mix *= fade(np.arange(len(mix)) / SR, 0.001, 0.15)[:, None]
         save(name, mix, level=0.105)
 
 
 if __name__ == "__main__":
     DEST.mkdir(exist_ok=True)
+    # Keep the original random sequence for the shipped musical score.
+    effects(added=True)
+    rng = np.random.default_rng(192)
     effects()
     stingers()
     score()

@@ -24,6 +24,9 @@ func go():
 	app.command("back")
 	app.command("play")
 	await capture("play")
+	app.command("map")
+	await capture("map")
+	app.command("back")
 	app.command("book")
 	await capture("book")
 	app.command("back")
@@ -35,8 +38,10 @@ func go():
 	app.touch=true
 	app.command("play")
 	var run=app.run
-	run.pos = Vector2(0,-22)
+	run.pos = run.map.rooms[1]+Vector2(0,7)
 	app.stage.eye=run.pos
+	app.stage.eye_height=run.map.height(run.pos)
+	app.stage.tick(0.)
 	run.time=20
 	await capture("touch")
 	run.cast(1)
@@ -49,11 +54,22 @@ func go():
 	app.command("loot")
 	await capture("loot")
 	app.command("back")
+	app.touch=false
+	for chapter in range(1,6):
+		run.start(chapter)
+		app.load_stage()
+		app.open("intro")
+		await capture("vista%d"%chapter)
+		if chapter==4:
+			app.command("play")
+			app.command("map")
+			await capture("chart")
+			app.command("back")
 	run.start(5)
-	run.pos=Vector2(0,-80)
+	run.pos=run.map.rooms.back()+Vector2(0,7)
 	run.foes=run.foes.filter(func(e): return e.kind!="seal")
 	app.load_stage()
-	app.ui.age=1.
+	app.open("play")
 	await capture("bishop")
 	run.won=true
 	await capture("end")
