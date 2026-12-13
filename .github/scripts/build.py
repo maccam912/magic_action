@@ -1,4 +1,4 @@
-"""Check Vesperwake and export a versioned release for each revision in a push."""
+"""Check both games and export a versioned release for each revision in a push."""
 
 import json
 import os
@@ -38,6 +38,7 @@ def godot(args, cwd, *, binary=None):
 
 
 def check_project(checkout):
+    run(["node", "docs/where-winter-goes/check-crossing.mjs"], checkout)
     godot(["--editor", "--import"], checkout)
     godot(["--quit-after", "10"], checkout)
     for test in sorted((checkout / "tests").rglob("*_test.gd")):
@@ -78,10 +79,41 @@ def stamp_version(checkout, code):
     return version
 
 
+def check_apk(apk, package_id, code, version):
+    android_tools = Path(os.environ["ANDROID_HOME"]) / "build-tools" / "36.1.0"
+    # Legacy aapt rejects the Vulkan feature flags in Mobile renderer APKs.
+    badging = subprocess.check_output(
+        [android_tools / "aapt2", "dump", "badging", apk], text=True
+    )
+    package = re.search(
+        r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",
+        badging,
+        re.MULTILINE,
+    )
+    if not package or package.groups() != (package_id, str(code), version):
+        raise RuntimeError(f"Unexpected Android package ID or version in {apk.name}")
+
+    if "application-debuggable" in badging:
+        raise RuntimeError(f"Release APK is debuggable: {apk.name}")
+
+
+def package_winter(checkout, destination, code, version):
+    study = checkout / "docs/where-winter-goes/the-last-ferry.html"
+    apk = destination / "Where-Winter-Goes-Android.apk"
+    run(["bash", "tools/winter-android/build.sh", str(code), version, apk], checkout)
+    check_apk(apk, "com.maccam912.wherewintergoes", code, version)
+    html = study.read_bytes()
+    with zipfile.ZipFile(apk) as archive:
+        if archive.read("assets/the-last-ferry.html") != html:
+            raise RuntimeError("The Android and browser studies differ")
+    (destination / "Where-Winter-Goes.html").write_bytes(html)
+
+
 def make_release(checkout, destination, code):
     version = stamp_version(checkout, code)
     check_project(checkout)
     destination.mkdir()
+    package_winter(checkout, destination, code, version)
     apk = destination / "Vesperwake-Android.apk"
     mac = destination / "Vesperwake-macOS.zip"
     linux = destination / "Vesperwake.x86_64"
@@ -95,26 +127,7 @@ def make_release(checkout, destination, code):
         godot(["--export-release", preset, file], checkout)
         if not file.is_file() or file.stat().st_size == 0:
             raise RuntimeError(f"Missing or empty {preset} export")
-
-    android_tools = Path(os.environ["ANDROID_HOME"]) / "build-tools" / "36.1.0"
-    # Legacy aapt rejects the Vulkan feature flags in Mobile renderer APKs.
-    badging = subprocess.check_output(
-        [android_tools / "aapt2", "dump", "badging", apk], text=True
-    )
-    package = re.search(
-        r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",
-        badging,
-        re.MULTILINE,
-    )
-    if not package or package.groups() != (
-        "com.maccam912.vesperwake",
-        str(code),
-        version,
-    ):
-        raise RuntimeError("Unexpected Android package ID or version")
-
-    if "application-debuggable" in badging:
-        raise RuntimeError("Release APK is debuggable")
+    check_apk(apk, "com.maccam912.vesperwake", code, version)
 
     linux.chmod(0o755)
     if sys.platform == "linux":

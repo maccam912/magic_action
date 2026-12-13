@@ -1,4 +1,4 @@
-name: Build and release Vesperwake
+name: Build and release Where Winter Goes and Vesperwake
 
 on:
   push:

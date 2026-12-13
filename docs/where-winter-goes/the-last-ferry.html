@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d212a">
+<title>The Last Ferry · Where Winter Goes</title>
+<style>
+:root{color-scheme:dark;--ink:#0b1d26;--ivory:#fff2d6;--dim:#bdcfce;--gold:#f6cd85;--ice:#96e9ea;--line:#36525a;--rust:#ffb398;font-family:system-ui,-apple-system,sans-serif;background:#08151f;color:var(--ivory)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;background:radial-gradient(ellipse at 25% 20%,#193747,transparent 65%),#07141d;display:grid;place-items:center}
+button{cursor:pointer;font:inherit;color:inherit;border:0;background:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;min-height:44px}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button:disabled{cursor:default;opacity:.43}
+button:active:not(:disabled){transform:translateY(1px)}
+h1,h2,p{margin:0}
+h1,h2,.book{font:normal 30px/1.13 Georgia,serif;letter-spacing:-.5px}
+h2{font-size:24px}
+p{font-size:15px;line-height:1.42;color:var(--dim);text-wrap:pretty}
+em{color:var(--gold)}
+main{background:var(--ink);width:min(100%,520px);display:grid;grid-template-areas:"title" "art" "controls";align-content:start;overflow:hidden;position:relative}
+header{grid-area:title;padding:calc(14px + env(safe-area-inset-top)) 18px 13px;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.eyebrow{font-size:10px;text-transform:uppercase;font-weight:700;color:var(--gold);letter-spacing:2.1px;line-height:1.5;margin:0 0 5px}
+#listen,#notes,#closeBook{border:1px solid var(--line);border-radius:50%;width:44px;display:grid;place-items:center}
+.icons{display:flex;gap:7px;align-items:center}
+#listen[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+#listen[aria-pressed=true] .mute{display:none}
+.art{grid-area:art;aspect-ratio:440/418;align-self:center;isolation:isolate;position:relative;overflow:hidden;background:#193343}
+.art>svg{width:100%;height:100%;position:absolute;inset:0;pointer-events:none}
+#field{position:absolute;inset:0}
+.point{position:absolute;translate:-50% -50%;font-size:14px;padding:0;min-width:84px;border-radius:8px;transition:filter .25s,opacity .3s}
+.point:after{content:"";position:absolute;inset:0 0 -22px}
+.badge{padding:6px 9px;display:inline-flex;gap:6px;align-items:center;min-height:35px;background:#081c26f2;border:1px solid #a0c2c0;border-radius:5px;color:var(--ivory);box-shadow:0 3px 11px #00142099;font-weight:550}
+.badge b{font-variant-numeric:tabular-nums;color:var(--gold)}
+.cold b{color:var(--ice)}
+.anchor{width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 3px #142731,0 0 0 4px #fae3b4aa,0 0 14px 5px #ffb06e6b;display:block;position:absolute;left:calc(50% - 5px);top:calc(100% + 5px);background:var(--gold)}
+.anchor:before{content:"";position:absolute;height:14px;top:-13px;left:4.5px;border-left:1px solid var(--ivory)}
+.cold .anchor{background:var(--ice);box-shadow:0 0 0 3px #142731,0 0 0 4px #a1ededbf,0 0 14px 6px #76d5f47a}
+.chosen .badge,.point:focus-visible .badge{border-color:var(--ivory);background:var(--gold);color:var(--ink);box-shadow:0 0 0 3px #0e2429aa,0 0 20px #fed991ab}
+.chosen b{color:#3c3422}
+.chosen .anchor{background:white}
+#threads{z-index:0;overflow:visible}
+.thread{stroke-dasharray:2 9;animation:flow 1.1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-44}}
+#quay{display:block}
+#sunlight,#flame,#millIce,#riverIce,#bread,#lights,#nell,#skiff,#heatHaze,#eddy,#waterSnow{transition:opacity .75s, transform 1.6s ease}
+#flame{transform-origin:356px 179px;animation:flicker 1.9s ease-in-out infinite alternate}
+@keyframes flicker{0%{transform:scale(.99,.88)}30%{transform:scale(1.06,1.02)}65%{transform:scale(.94,.93)}100%{transform:scale(1.03,1.1)}}
+#smoke{animation:smoke 6s ease-in-out infinite alternate;transform-origin:79px 130px}
+@keyframes smoke{to{transform:skewX(8deg);opacity:.42}}
+.spray{animation:drift 9s linear infinite}
+@keyframes drift{0%{transform:translate(8px,-20px);opacity:.1}25%,75%{opacity:.85}100%{transform:translate(-12px,28px);opacity:0}}
+.ripple{animation:lap 3s ease-in-out infinite alternate}
+@keyframes lap{to{transform:translateX(5px) scaleY(1.004);opacity:.5}}
+#riverIce{opacity:0}
+.art.ice #riverIce{opacity:1}
+.art.ice #eddy,.art.unlocked #millIce,.art.dark #flame,.art.dark #lights,.art.coldOven #bread,.art.coldOven #smoke{opacity:0}
+.art.unlocked #spokes{transform-origin:313px 267px;animation:turn 15s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+.art.walk #nell{animation:walk 2.7s ease-in-out forwards}
+@keyframes walk{0%{transform:none}20%{transform:translate(6px,40px)}45%{transform:translate(88px,39px)}50%{transform:translate(88px,36px)}53%{transform:translate(88px,41px)}82%{transform:translate(171px,39px)}100%{transform:translateX(216px)}}
+.art.sail #skiff{animation:cross 1.95s ease-in-out forwards}
+@keyframes cross{0%,20%{transform:none}80%,100%{transform:translateX(138px)}}
+.return #quay{filter:hue-rotate(-14deg) saturate(.86)}
+.return #weather{opacity:.2}
+#farBells,#sandBar,#wave,#routes{display:none}
+.return #farBells,.return #sandBar,.return #routes,.heard #wave{display:inline}
+.return #nell{transform:translateX(-46px)}
+.return #skiff{transform:translateX(8px)}
+.art.return.sail #nell{animation:none;transform:translateX(-46px)}
+.return #farBells .marked{filter:drop-shadow(0 0 4px #ffbd4f)}
+.reverberate{animation:echo 1.75s ease-out infinite;transform-origin:center;transform-box:fill-box}
+@keyframes echo{0%{transform:scale(.35);opacity:1}100%{transform:scale(1.6);opacity:0}}
+.passage{animation:home 4.5s ease-in-out forwards}
+@keyframes home{from{transform:translate(40px,-9px)}to{transform:none}}
+#size{display:flex;align-items:stretch;gap:6px}
+#size button{width:50%;border:1px solid #50717b;border-radius:5px;font-size:14px;font-weight:550}
+#size [aria-pressed=true]{border-color:var(--ice);background:#1a4148;color:#acffff}
+.art.sail #nell{animation:board 1.95s ease-in-out forwards}
+@keyframes board{0%{transform:none}20%{transform:translate(31px,17px)}80%{transform:translate(169px,17px)}100%{transform:translate(204px,0)}}
+#controls{grid-area:controls;padding:0 18px calc(16px + env(safe-area-inset-bottom));min-width:0}
+#tide{display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:5px 0 6px;margin-bottom:14px;color:var(--dim);font-size:13px;line-height:1.38}
+#clock{display:flex;align-items:center;gap:9px;min-height:44px}
+#beats{display:flex;gap:6px}
+#beats i{height:9px;width:9px;transform:rotate(45deg);border:1px solid #628087;background:transparent}
+#beats .full{background:var(--gold);border-color:var(--gold)}
+.text{color:var(--gold);font-size:14px;padding:4px 0 4px 8px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#967e58}
+#story{display:grid;gap:9px;align-content:start}
+#story strong,dialog strong{color:var(--ivory);font-weight:600}
+.call{font:normal 18px/1.3 Georgia,serif;color:var(--ivory)}
+.hint{font-size:14px;line-height:1.48;color:var(--dim)}
+.inscription{color:var(--gold);font-size:14px;line-height:1.45}
+.actions{display:flex;gap:8px;align-items:center;margin-top:4px}
+.solid,.plain{flex:1;min-height:48px;line-height:1.25;font-weight:650;font-size:15px;border-radius:6px;padding:9px}
+.solid{color:#15262d;background:var(--gold)}
+.plain{border:1px solid #557078;color:var(--ivory)}
+.solid:hover{background:#ffe0a7}
+#amount{flex:0 0 auto;display:flex;border-radius:6px;align-items:center;border:1px solid #587077}
+#amount button{min-width:44px;color:var(--gold);font-size:20px}
+#amount output{min-width:29px;text-align:center;font-variant-numeric:tabular-nums}
+.warn{color:var(--rust)}
+#forecast{display:flex;align-items:center;gap:9px;font-size:15px}
+#forecast span{background:#152f39;flex:1;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:8px 9px;border-radius:5px}
+#forecast b{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--gold)}
+#forecast span:last-child b{color:var(--ice)}
+dialog{color:var(--ivory);background:#102833;padding:22px;border:1px solid #69838a;border-radius:12px;max-width:min(420px,92vw);max-height:87svh}
+dialog::backdrop{background:#07141bd9}
+dialog h2{margin:6px 0 16px}dialog p{margin:12px 0}dialog .eyebrow{margin:0}
+#closeBook{float:right;font-size:24px}
+dialog details{font-size:15px;color:var(--gold);padding:10px 0;cursor:pointer}
+@media(max-width:360px){.point{font-size:13px}.badge{padding:6px 7px}header{padding:12px 12px 10px}#controls{padding-left:12px;padding-right:12px}.eyebrow{letter-spacing:1.6px}h1{font-size:26px}#story{gap:7px}.icons{gap:4px}.call{font-size:17px}#forecast{font-size:13px}}
+@media(min-width:530px){main{border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 70px #030c1799;margin:12px auto}}
+@media(min-width:820px){
+ main{grid-template-areas:"art title" "art controls";grid-template-columns:55% 45%;grid-template-rows:auto 1fr;width:min(1140px,96vw);align-content:center;background:linear-gradient(108deg,#1b3a45,#0a1e29)}
+ header{padding:clamp(23px,4vw,60px) clamp(20px,3vw,40px) 16px}
+ #controls{padding:0 clamp(20px,3vw,40px) 25px}
+ .art{width:100%}.badge{font-size:16px;padding:8px 12px}.point{min-height:48px}
+ h1{font-size:clamp(29px,3.4vw,43px)}h2{font-size:clamp(23px,2.2vw,30px)}
+ #story{gap:13px}.call{font-size:20px}.hint,p{font-size:16px}#tide{margin-bottom:21px}.inscription{font-size:15px}
+}
+@media(max-width:529px){
+ body{align-items:start;background:var(--ink)}
+ main{min-height:100svh}
+}
+@media(max-width:529px) and (min-height:800px) and (max-aspect-ratio:12/25){
+ header{padding-top:calc(22px + env(safe-area-inset-top));padding-bottom:20px}
+ #tide{padding:9px 0;margin-bottom:18px}
+ #story{gap:13px}
+ .call{font-size:20px}
+ .hint,.inscription{font-size:15px}
+}
+@media(max-width:529px) and (min-aspect-ratio:1/2){
+ header{padding:calc(6px + env(safe-area-inset-top)) 12px 6px}
+ .art{aspect-ratio:auto;height:78vw}
+ .art>svg,#field{top:auto;bottom:0;height:95vw}
+ #tide{padding:0;margin-bottom:8px}
+ #controls{padding-bottom:calc(9px + env(safe-area-inset-bottom))}
+ #story{gap:6px}
+ .call{font-size:17px}
+ #story p:not(.call):not(.eyebrow){font-size:14px}
+}
+@media(min-width:530px) and (max-width:819px) and (orientation:portrait){
+ main{margin:auto;align-self:start}
+}
+@media(min-width:560px) and (max-height:560px) and (orientation:landscape){
+ body{align-items:start}
+ main{width:100%;margin:0;grid-template-areas:"art title" "art controls";grid-template-columns:46% 54%;grid-template-rows:auto 1fr;border:none;border-radius:0;min-height:100svh}
+ .art{width:100%;align-self:start}
+ header{padding:10px 14px 0}h1{font-size:26px}
+ #tide{padding:2px 0;margin-bottom:9px}
+ #controls{padding:0 max(14px,env(safe-area-inset-right)) 10px 14px}
+ #story{gap:8px}p,.hint,.inscription{font-size:14px}.call{font-size:17px}
+}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}.art.sail #nell,.art.walk #nell{transform:translateX(214px)}.art.sail #skiff{transform:translateX(138px)}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div><div class="eyebrow">Where winter goes</div><h1>The last ferry</h1></div>
+ <div class="icons">
+  <button id="listen" aria-label="Sound" aria-pressed="false" title="Sound"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l6-5v16l-6-5H3z M16 8q3 4 0 8M19 5q5 7 0 14"/><path class="mute" stroke="#102833" stroke-width="4" d="M3 3l18 18"/><path class="mute" d="M3 3l18 18"/></svg></button>
+  <button id="notes" aria-label="Field notes and help" title="Field notes"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 5Q7 3 12 6Q17 3 22 5V20Q17 18 12 21Q7 18 2 20Z M12 6V21M5 9L9 10M15 10L19 9M5 13L9 14M15 14L19 13"/></svg></button>
+ </div>
+</header>
+<section class="art" id="art" aria-label="Greyhook ferry at dusk. Tap two places to draw a thread.">
+<svg id="quay" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 418" role="img" aria-label="A gold moon over a mountain inlet. Nell waits on the left by a lit bakehouse. The beacon and icebound wheel stand on the opposite bank.">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#11334a"/><stop offset=".5" stop-color="#42778b"/><stop offset=".82" stop-color="#b9caca"/><stop offset="1" stop-color="#f4cf9c"/></linearGradient>
+ <linearGradient id="water" x2="0" y2="1"><stop stop-color="#75b4bc"/><stop offset=".23" stop-color="#45889c"/><stop offset=".66" stop-color="#1d5069"/><stop offset="1" stop-color="#0b2439"/></linearGradient>
+ <linearGradient id="icy" x2=".16" y2=".95"><stop stop-color="#d2f8ea"/><stop offset="1" stop-color="#7ec9dd" stop-opacity=".18"/></linearGradient>
+ <radialGradient id="moonlight"><stop stop-color="#fff0bd" stop-opacity=".52"/><stop offset="1" stop-color="#fff0bd" stop-opacity="0"/></radialGradient>
+ <radialGradient id="lit"><stop stop-color="#ffcb69" stop-opacity=".88"/><stop offset=".32" stop-color="#ff943c" stop-opacity=".52"/><stop offset="1" stop-color="#ff8032" stop-opacity="0"/></radialGradient>
+ <radialGradient id="frost"><stop stop-color="#b6fcfc" stop-opacity=".89"/><stop offset="1" stop-color="#5ee2ff" stop-opacity="0"/></radialGradient>
+ <pattern id="brick" width="15" height="12" patternUnits="userSpaceOnUse"><path d="M0 0H15M0 6H15M4 0V6M12 6V12" stroke="#bdc8bc" opacity=".26" stroke-width=".75"/></pattern>
+ <pattern id="wood" width="8" height="12" patternUnits="userSpaceOnUse"><path d="M1 0V12M5 2V9" stroke="#9e8981" stroke-width=".7" opacity=".45"/></pattern>
+ <pattern id="slate" width="11" height="8" patternUnits="userSpaceOnUse" patternTransform="skewX(-28)"><path d="M0 2H11M3 2V10" stroke="#9ba89e" stroke-width=".65" opacity=".35"/></pattern>
+ <filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".62" numOctaves="3" stitchTiles="stitch"/></filter>
+ <path id="tree" d="M0 0L-1-17-8-15-5-19-15-17-7-23-12-22-6-29-12-27-6-34-10-32-5-38-9-37-4-43-6-43 0-62 4-45 3-45 8-38 4-39 10-34 6-35 13-27 6-29 10-24 6-25 15-18 8-18 11-15 2-17 1 0Z"/>
+ <g id="hut"><path d="M-9 0V-13L-3-19 3-13H13V0Z" fill="#254557"/><path d="M-12-12L-4-23H6L16-12H2L-4-19-9-12Z" fill="#102d42"/><path d="M-4-22H6L12-16" fill="none" stroke="#89afb5"/><path d="M-5-11V-7M4-9V-5M8-9V-5" stroke="#ffd383" stroke-width="2"/></g>
+ <g id="post"><path fill="#142f3d" d="M-3-13L-2 20H2L4-13Z"/><path d="M-3-12L3-13" stroke="#d2b18c" stroke-width="2"/><path d="M-3-6H4M-3-4H4" stroke="#927363"/></g>
+</defs>
+<path fill="url(#sky)" d="M0 0H440V258H0Z"/>
+<g id="stars"></g>
+<circle cx="192" cy="82" r="105" fill="url(#moonlight)"/>
+<g fill="none" stroke="#ffebbb" stroke-width=".65" opacity=".62"><circle cx="192" cy="82" r="43"/><circle cx="192" cy="82" r="46" stroke-dasharray="1 6"/><path d="M192 9V42M188 24L192 17L196 24L192 31Z"/></g>
+<circle cx="192" cy="82" r="33" fill="#ffeab4"/>
+<path d="M0 62L53 61 76 65 105 65 126 69H0ZM95 87L179 84 191 89 202 90 130 91ZM166 105L234 97 260 100 305 98 275 106ZM315 41L340 36 403 35 440 28V39Z" fill="#c9d4ca" opacity=".35"/>
+<path fill="#427389" d="M0 97L19 77 48 98 73 90 95 112 102 105 124 123 140 116 167 141 184 134 214 156 242 127 250 129 288 75 298 88 303 82 336 129 360 112 384 118 440 69V219H0Z"/>
+<path fill="#a6c3c5" d="M255 124L288 75 298 88 303 82 327 116 304 95 311 110 296 99 292 112 288 89 279 101 281 96 270 114 272 110ZM44 95L73 90 95 112 76 101 82 110 68 97ZM105 108L124 123 140 116 152 127 141 122 123 128Z"/>
+<path fill="#325c73" d="M0 75L57 129 117 141 144 166 187 173 215 190 262 167 278 164 306 131 341 147 384 117 440 128V242H0Z"/>
+<g id="pinesFar" fill="#284e62"></g>
+<path fill="#3e7380" d="M0 177L62 165 137 181 182 206 201 211 248 196 296 188 364 154 440 163V240H0Z"/>
+<path fill="#2c5364" d="M212 216L221 203 248 203 250 186 290 181 311 191 351 161 383 185 440 150V238Z"/>
+<g id="village"></g>
+<path d="M281 188V149H277L289 120 301 149H297V184Z" fill="#1a394c"/><path d="M289 121V110M284 148H298" stroke="#183c4f"/><path d="M285 161V154Q287 150 289 154V161M292 161V154H294V161" fill="#ffda9a"/>
+<path fill="#6798a0" d="M0 217L126 215 198 224 242 217 281 216 341 203 440 215V240H0Z"/>
+<path fill="url(#water)" d="M0 229L147 224 204 227 252 224 440 225V418H0Z"/>
+<path d="M190 228L196 234 188 238 202 241 192 246 211 250 199 257 214 262 184 268 206 272 173 278 197 281 201 285 167 288 179 294 144 298 163 290 154 283 167 276 169 270 159 267 181 260 170 254 181 250 178 246 184 238 181 234Z" fill="#ffeab3" opacity=".34"/>
+<g id="waterLines"></g>
+<g id="farBells"></g><g id="routes"></g>
+<path d="M0 231L115 222 135 227 148 226 167 231 132 235 113 241H0ZM440 191L309 208 273 218 257 227 232 231 280 235 440 233Z" fill="#153648"/>
+<g id="nearTrees" fill="#132e3e"></g>
+<g fill="#0d2a3b"><use href="#tree" transform="translate(19 208) scale(3.1)"/><use href="#tree" transform="translate(422 219) scale(3.5)"/><use href="#tree" transform="translate(386 208) scale(1.9)"/></g>
+<!-- The bakehouse -->
+<path id="smoke" d="M85 130Q72 117 85 103T72 79Q51 71 64 56Q68 74 84 72T99 96Q82 114 94 130Z" fill="#dbe7dc" opacity=".26"/>
+<path d="M78 155V126L92 124V154Z" fill="#503b39"/><path d="M78 155V126L92 124V154Z" fill="url(#brick)"/><path d="M75 125L95 123" stroke="#172e3e" stroke-width="6"/>
+<path d="M-13 250V180L56 138 118 186V249Z" fill="#4c3c3a"/>
+<path d="M-13 250V180L56 138 118 186V249Z" fill="url(#wood)"/>
+<path d="M-10 184L41 136 84 138 130 188 57 184Z" fill="#263848"/>
+<path d="M-10 184L41 136 84 138 130 188 57 184Z" fill="url(#slate)"/>
+<path d="M-12 187L41 136 76 187 132 189" fill="none" stroke="#101f2d" stroke-width="7"/>
+<path d="M-6 177L41 132 85 135 101 153 85 141 43 138 30 151Z" fill="#9bb0af"/>
+<path d="M15 240V204Q29 179 44 204V241M67 219V198H104V219Z" fill="#1a2229" stroke="#1a2229" stroke-width="5"/>
+<g id="bread"><ellipse cx="47" cy="214" rx="77" ry="64" fill="url(#lit)"/>
+<path d="M18 235V205Q29 186 41 205V235ZM68 217V198H103V217Z" fill="#ffc266"/>
+<path d="M29 193V235M16 209H43M66 208H110M80 198V219M91 198V219" stroke="#80402a" stroke-width="2"/><path d="M18 234L44 234 85 247H36Z" fill="#ffb84f" opacity=".62"/></g>
+<path d="M55 188V244M114 190V245M62 221H110" stroke="#1a2630" stroke-width="5"/>
+<path d="M4 225L122 232 137 237" fill="none" stroke="#142939" stroke-width="3"/>
+<!-- The ferry cut -->
+<path d="M0 248L92 245 111 265 85 291 129 305 112 329 74 352 96 370 44 394 0 398ZM440 241L371 234 310 252 332 302 307 324 359 341 343 367 440 391Z" fill="#122d3d"/>
+<path d="M1 261L69 255 91 265 31 275 87 277 49 303 111 307 81 318 0 330ZM400 256L325 284 383 296 312 320 440 335Z" fill="#254657"/>
+<path d="M0 280L46 277 30 284 19 297 80 280 42 313 66 313 44 334 0 339ZM440 287L362 319 411 320 365 346 406 361 440 350Z" fill="#0c2636"/>
+<g id="eddy" fill="none" stroke="#96d9de" opacity=".55"><path d="M102 279Q82 295 137 297L118 306M290 329L312 334 296 337 339 342M170 355Q90 366 132 368M308 360L330 359 313 364M209 310L176 315 204 317"/></g>
+<g id="riverIce">
+<path d="M84 283L144 275 215 282 276 273 353 287 308 320 267 327 245 354 191 364 153 336 92 321 124 306Z" fill="url(#icy)"/>
+<path d="M92 321L124 306 121 292 223 288 232 299 263 298 291 288 287 314 267 327 222 312 161 317 153 336M196 301L181 315 198 334 226 345" fill="none" stroke="#c6ffff" stroke-width="1.6"/></g>
+<!-- The beacon -->
+<path d="M333 252L344 183H370L387 254Z" fill="#4b4850"/><path d="M333 252L344 183H370L387 254Z" fill="url(#brick)"/>
+<path d="M356 189H371L389 248H370Z" fill="#162939" opacity=".84"/>
+<path d="M331 172Q356 178 380 172L369 191H344Z" fill="#192936"/><path d="M336 175H377M342 187H372" stroke="#995a3a" stroke-width="3"/>
+<g id="lights"><circle cx="356" cy="163" r="65" fill="url(#lit)"/><path d="M329 173H381M344 190H369" stroke="#fbb259" stroke-width="3"/></g>
+<g id="flame">
+<path d="M343 173Q329 161 349 142L347 156Q358 143 352 122Q367 136 366 151L374 144Q373 166 368 173Z" fill="#ff8f3c"/>
+<path d="M349 172Q343 163 355 151L354 162 362 146Q370 164 363 172Z" fill="#ffe8a4"/></g>
+<path d="M396 258L395 207 390 202 391 178M389 208H424M390 221H435" fill="none" stroke="#142536" stroke-width="5"/>
+<path d="M0 239L128 241 135 252 0 255ZM318 239H440V262L319 253Z" fill="#342f33"/>
+<path d="M0 242H131M319 240L440 242" stroke="#ac8770" stroke-width="4"/>
+<path d="M0 258L132 256V265L0 268ZM286 256H440V270L280 266Z" fill="#0e2332"/>
+<use href="#post" x="51" y="253"/><use href="#post" x="112" y="252"/><use href="#post" x="332" y="253"/><use href="#post" x="387" y="251"/>
+<path d="M-5 247Q28 258 51 246Q84 259 112 247Q208 264 313 246Q354 259 388 248L443 248" fill="none" stroke="#26232a" stroke-width="1.6"/>
+<path d="M100 210V247M91 211H110M106 209V222" stroke="#1d282b" stroke-width="3" fill="none"/>
+<path d="M99 232L102 224Q106 219 110 224L112 232Z" fill="#f7b760" stroke="#43312c" stroke-width="1.3"/>
+<path d="M106 234L304 272" stroke="#292f36"/>
+<g id="skiff">
+ <path d="M123 265L140 270H188L202 263 194 279 137 281Z" fill="#111e2b"/>
+ <path d="M124 266L143 271H188L201 264" stroke="#d3955e" stroke-width="2.5" fill="none"/>
+ <path d="M139 275L193 274" stroke="#754438" stroke-width="2.8"/>
+ <path d="M175 269V239L195 245M181 246L200 246M191 242V252" fill="none" stroke="#152737" stroke-width="2"/>
+ <circle r="14" cx="191" cy="255" fill="url(#lit)"/><path d="M189 251H193V257H189Z" fill="#ffdb8c"/>
+</g>
+<g id="nell">
+ <ellipse cx="125" cy="246" rx="10" ry="2.6" fill="#171d24"/>
+ <path d="M124 237L123 245M127 237L130 245" stroke="#1b232f" stroke-width="3"/>
+ <path d="M123 219Q128 215 131 224L129 229 125 229Z" fill="#fac792"/>
+ <path d="M115 223L123 216Q131 215 131 222H126L124 226 128 230 134 240Q125 244 114 240L120 227Z" fill="#842c2a" stroke="#43232c"/>
+ <path d="M116 222L124 215Q131 216 132 222L126 220 122 223 125 229 114 240 119 228Z" fill="#ea6952"/>
+ <path d="M117 229L126 226 129 229 119 232" fill="#e9a75f"/>
+ <path d="M131 232H137V239H130Z" fill="#a16a37" stroke="#302733"/>
+</g>
+<g id="wheelArt">
+<circle cx="313" cy="267" r="29" fill="#172538" stroke="#0c202d" stroke-width="3"/>
+<g id="spokes" stroke="#bd8959" stroke-width="3"><circle cx="313" cy="267" r="24" fill="none" stroke-width="5"/>
+<path d="M313 238V296M284 267H342M292 246L334 288M292 288L334 246"/></g>
+<g id="millIce"><circle cx="313" cy="267" r="50" fill="url(#frost)" opacity=".86"/><path d="M284 264L292 250 293 256 306 256 320 242 315 257 334 247 336 261 330 264 344 270 332 275 328 294 322 287 316 306 310 289 300 296 299 283 287 278Z" fill="url(#icy)"/><path d="M293 255L314 271L321 253M299 282L312 272 327 277 335 263M315 302L323 281" fill="none" stroke="#d9ffff" stroke-width="1.6"/></g></g>
+<path d="M0 353L35 335 21 347 67 338 40 369 99 359 89 375 126 366 100 388 154 381 171 400 216 418H0ZM440 350L386 349 402 362 344 357 358 365 304 368 329 382 259 397 280 402 217 418H440Z" fill="#091d2a"/>
+<g id="sandBar">
+<path d="M73 391L111 363 202 351 248 357 282 345 326 355 362 381 301 393 262 414 195 418 131 408Z" fill="#a18263"/>
+<path d="M101 372L202 349 248 355 283 342 321 350 353 366 300 357 272 363 252 361 178 361Z" fill="#e2c79d"/>
+<path d="M125 386L178 380M215 396L238 387 284 387M251 374L292 369M154 398L208 401" fill="none" stroke="#6d5850" stroke-width="2"/>
+</g>
+<g id="grass"></g><g id="wave"></g>
+<g id="weather"></g>
+<rect width="440" height="418" filter="url(#paper)" opacity=".095" style="mix-blend-mode:overlay"/>
+</svg>
+<svg id="threads" viewBox="0 0 440 418" aria-hidden="true"></svg>
+<svg id="pulse" viewBox="0 0 440 418" aria-hidden="true"></svg>
+<div id="field"></div>
+</section>
+<section id="controls">
+ <div id="tide"><div id="clock"><span id="beats" aria-hidden="true"></span><span id="time"></span></div><button class="text" id="undo">Start over</button></div>
+ <div id="story" aria-live="polite"></div>
+</section>
+</main>
+<dialog id="journal"><button id="closeBook" aria-label="Close">×</button>
+<div class="eyebrow">A mender’s notebook</div><h2>Heat has to go somewhere.</h2>
+<p>A penny rang against my teeth. Then, in midsummer, ice took the ferry wheel. Nell is needed at a birth across the cut.</p>
+<p><strong>Tap a place with warmth to spare.</strong> Tap a colder place. Choose how much to pass. You can look and change your mind for free. A transfer spends one beat. Each measure moves the same amount at both ends. Heat stops when the ends meet.</p>
+<p><strong>Keep an eye on both banks.</strong> The wheel turns at 0. The oven needs +4 for bread. The signal fire needs +3 to guide the fishing boats. The cut is only two measures above freezing.</p>
+<p>If Nell has a way across, you may send her at once. Otherwise she’ll take the first safe route when the third beat ends. Undo a move to try another idea.</p>
+<details><summary>A clue from the pilot</summary><p>“When I was little, we used to walk to school in winter. I never needed a boat until spring.”</p></details>
+<div class="actions"><button class="plain" id="restart">Restart crossing</button><button class="solid" id="resume">Back to Nell</button></div>
+</dialog>
+<dialog id="laterNotes"><button id="closeLater" aria-label="Close">×</button>
+<div class="eyebrow">A mender’s notebook · VIII</div><h2>The old anchor</h2>
+<p>The lock crews cut an old bronze anchor into seven clappers, one for every bell along the channel. Sound any piece while holding the chord of the original casting and they can move as one.</p>
+<p>Tonight each watch will close its lock on hearing the toll from its own tower. The boats need one more beat. You can move the vibration as the clapper strikes. The curfew will sound wherever you put it.</p>
+<p><strong>Touch the bell and a receiver.</strong> Dry sand can take a great deal of sound. The bronze drum on the wheel carries even a whisper across this quay. Try calling the whole casting.</p>
+<div class="actions"><button class="plain" id="startAgain">First visit</button><button class="solid" id="backAgain">To the quay</button></div>
+</dialog>
+<script id="rules">
+"use strict";
+// Both preview and commit call this pure resolver. No list of winning moves.
+const places = {
+ oven:{label:"Oven",x:83,y:190,heat:5,limit:4,help:"The baker needs +4 for the morning bread."},
+ beacon:{label:"Beacon",x:356,y:152,heat:4,limit:3,help:"Below +3, the fishing boats lose their guiding light."},
+ wheel:{label:"Wheel",x:313,y:267,heat:-3,limit:0,help:"At 0 the ice lets go and the ferry wheel turns."},
+ cut:{label:"Water",x:198,y:381,heat:2,limit:0,help:"The cut freezes at 0. Nell remembers walking here as a child."}
+};
+const ids=Object.keys(places);
+function initial(){return Object.fromEntries(ids.map(k=>[k,places[k].heat]))}
+function capacity(v,a,b){return Math.max(0,Math.floor((v[a]-v[b])/2))}
+function exchange(v,a,b,n){
+ if(!ids.includes(a)||!ids.includes(b)||!Number.isInteger(n)||n<1||n>capacity(v,a,b))throw Error("No such exchange");
+ return {...v,[a]:v[a]-n,[b]:v[b]+n};
+}
+function state(v){
+ const bread=v.oven>=places.oven.limit,light=v.beacon>=places.beacon.limit;
+ const wheel=v.wheel>=0,ice=v.cut<=0;
+ return {bread,light,wheel,ice,route:ice?"walk":wheel?"sail":""};
+}
+function risks(v){
+ const {bread,light}=state(v);
+ return [!bread&&"The bread won’t rise.",!light&&"The boats lose their light."].filter(Boolean).join(" ");
+}
+function arrival(v){
+ const {bread,light,route,wheel}=state(v);
+ let title,scene,report;
+ if(!route){
+   title="The tide turns";
+   scene="The ferry won’t move. Nell climbs the ridge on foot. By the time she arrives, the pilot has delivered her own grandchild.";
+   report="“That one was testing theories while my daughter was in labor.”";
+ }else if(route==="walk"){
+   title="A road for one night";
+   scene="Nell tucks her skirts up and walks across. Halfway over, she stamps a heel on the new ice and laughs.";
+   report=wheel?"The pilot swears you put a road under a working boat. The lock keepers want to meet you.":"The pilot has to wait for the thaw. At the next inn, they’ve heard you made the river stand still. They offer you eggs in payment.";
+ }else{
+   title="The first passenger";
+   scene="The wheel groans into motion. Nell waves from the ferry. By dawn there’s a scrap of blue ribbon tied to the bell for a newborn girl.";
+   report="The baker leaves a loaf at your door. Three villages upriver, a stranger calls you by name and asks if you take apprentices.";
+ }
+ if(!light)report="The night boats spend the tide offshore in darkness. You are welcome at Nell’s house. The crews turn their lanterns away when you pass.";
+ if(!bread)report="At daybreak the baker has an oven full of wet dough. The village sends you the flour bill."+(light?"":" The night boats are still out in the dark.");
+ return {title,scene,report};
+}
+</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const number=v=>v<0?"−"+(-v):v>0?"+"+v:"0";
+const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+let seed=317;
+function roll(){seed=(1664525*seed+1013904223)>>>0;return seed/4294967296}
+function draw(id,count,make){$(id).innerHTML=Array.from({length:count},(_,i)=>make(i)).join("")}
+draw("stars",100,()=>'<circle cx="'+440*roll()+'" cy="'+115*roll()+'" r="'+(.18+.87*roll())+'" fill="#fff6d3" opacity="'+(.3+.68*roll())+'"/>');
+draw("pinesFar",135,()=>{
+ const x=roll()*440, y=199-49*Math.abs(x-215)/220+roll()*12;
+ return '<use href="#tree" transform="translate('+x+' '+y+')scale('+(.17+roll()*.42)+')"/>';
+});
+draw("village",22,i=>{
+ const x=i<12?228+roll()*108:95+roll()*63,y=x>190?218-(x-213)*.22:210-(152-x)*.18;
+ return '<use href="#hut" transform="translate('+x+' '+(y+13*roll())+')scale('+(.4+roll()*.59)+')"/>';
+});
+draw("nearTrees",38,i=>{
+ const x=i%2?roll()*132:315+roll()*130;
+ return '<use href="#tree" transform="translate('+x+' '+(240-roll()*27)+')scale('+(.46+roll()*.95)+')"/>';
+});
+draw("grass",110,i=>{
+ const x=i%2?roll()*157:290+roll()*155,y=350+Math.min(x,440-x)*.42+roll()*19;
+ return '<path d="M'+x+' '+y+'l'+(roll()-.5)*30+' '+(-roll()*29)+'l'+(roll()-.5)*8+' 33Z" fill="'+(i%6?"#091d2a":"#153442")+'"/>';
+});
+draw("waterLines",160,i=>{
+ const y=230+roll()*187;
+ return '<path class="'+(i%2?"ripple":"")+'" d="M'+440*roll()+' '+y+'h'+(3+roll()*24)+'" stroke="'+(i%3?"#b1e0dd":"#06253b")+'" stroke-width="'+(.4+roll()*1.4)+'" opacity="'+(.05+roll()*.48)+'" style="animation-delay:-'+(roll()*4)+'s"/>';
+});
+draw("weather",52,()=>'<circle class="spray" cx="'+roll()*440+'" cy="'+(roll()*342+18)+'" r="'+(.3+roll()*1.05)+'" fill="#fffde1" style="animation-delay:-'+(roll()*12)+'s;animation-duration:'+(6+roll()*8)+'s"/>');
+let soundOn=false,audio;
+function chime(hz,dur=.6,wait=0){
+ if(!soundOn||!audio)return;
+ const t=audio.currentTime+wait;
+ for(const [harm,amp] of [[1,.09],[2.005,.018],[2.79,.01]]){
+  const osc=audio.createOscillator(),gain=audio.createGain();
+  osc.frequency.value=hz*harm;
+  gain.gain.setValueAtTime(0,t);
+  gain.gain.linearRampToValueAtTime(amp,t+.018);
+  gain.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  osc.connect(gain).connect(audio.destination);osc.start(t);osc.stop(t+dur+.04);
+ }
+}
+$("listen").onclick=async()=>{
+ try{
+  audio??=new (window.AudioContext||window.webkitAudioContext)();
+  soundOn=!soundOn;
+  $("listen").setAttribute("aria-pressed",String(soundOn));
+  if(soundOn){await audio.resume();chime(440);chime(660,1.2,.11)}
+  else await audio.suspend();
+ }catch{soundOn=false;$("listen").hidden=true}
+};
+let historyOfPlay=[initial()],source=null,target=null,amount=1,ended=false,explain="";
+let later=false,all=false,result=null;
+const saveKey="wwg-ferry-1";
+const current=()=>historyOfPlay.at(-1);
+const remaining=()=>4-historyOfPlay.length;
+function store(){try{localStorage.setItem(saveKey,JSON.stringify({steps:historyOfPlay,ended,later,result}))}catch{}}
+function restore(){
+ try{
+  const {steps,ended:finished,later:returning,result:outcome}=JSON.parse(localStorage.getItem(saveKey));
+  if(!Array.isArray(steps)||!steps.length||steps.length>4)return;
+  const valid=steps.every((v,i)=>{
+   if(i===0)return ids.every(k=>v[k]===initial()[k]);
+   const last=steps[i-1],a=ids.find(k=>last[k]>v[k]),b=ids.find(k=>last[k]<v[k]);
+   const expected=exchange(last,a,b,last[a]-v[a]);
+   return ids.every(k=>v[k]===expected[k]);
+  });
+  if(valid){
+   historyOfPlay=steps;ended=steps.length===4||!!finished&&!!state(current()).route;
+   later=ended&&returning===true;
+   if(later&&["sand","drum"].includes(outcome?.receiver))result={receiver:outcome.receiver,all:!!outcome.all};
+  }
+ }catch{}
+}
+function clearSelection(){source=target=null;amount=1;explain=""}
+function begin(){historyOfPlay=[initial()];clearSelection();ended=later=all=false;result=null;$("pulse").replaceChildren();store();render()}
+function undo(){
+ if(later){
+  if(result||source||target)revisit();
+  else{later=false;store();render()}
+  return;
+ }
+ if(source){clearSelection()}
+ else{
+  if(ended&&remaining()>0)ended=false;
+  else if(historyOfPlay.length>1){historyOfPlay.pop();ended=false}
+  explain="";
+ }
+ store();render();
+}
+$("undo").onclick=undo;
+$("notes").onclick=()=>$(later?"laterNotes":"journal").showModal();
+$("closeLater").onclick=$("backAgain").onclick=()=>$("laterNotes").close();
+$("startAgain").onclick=()=>{$("laterNotes").close();begin()};
+$("closeBook").onclick=$("resume").onclick=()=>$("journal").close();
+$("restart").onclick=()=>{$("journal").close();begin()};
+function select(key){
+ if(ended)return;
+ const v=current();explain="";
+ if(key===source){clearSelection()}
+ else if(key===target){target=null}
+ else if(!source){source=key}
+ else if(capacity(v,source,key)){target=key;amount=1}
+ else if(capacity(v,key,source)){target=source;source=key;amount=1}
+ else{target=null;explain="Those two are too close in warmth to pass a whole measure. Try another place."}
+ chime([329.63,392,246.94,293.66][ids.indexOf(key)],.46);
+ render();
+}
+function finish(){
+ ended=true;clearSelection();store();render();
+ if(state(current()).route){chime(329.63,1.5);chime(493.88,1.6,.28);chime(659.25,2,.64)}
+ else chime(196,1.8);
+}
+function commit(){
+ if(!source||!target||ended)return;
+ const next=exchange(current(),source,target,amount);
+ if(!reduced.matches){
+  const path=$("threads").firstChild.getAttribute("d");
+  $("pulse").innerHTML='<path fill="none" stroke="#ffdda2" stroke-width="2.5" d="'+path+'"/><g><circle r="24" fill="url(#lit)"/><circle r="5" fill="#fffbe3"/><animateMotion dur=".43s" fill="freeze" path="'+path+'"/></g>';
+  $("pulse").lastChild.lastChild.beginElement();
+  $("pulse").animate([{opacity:1},{opacity:1,offset:.6},{opacity:0}],{duration:700,fill:"forwards"});
+ }
+ historyOfPlay.push(next);clearSelection();
+ if(!remaining()){finish();return}
+ chime(293.66);chime(440,1.25,.1);store();render();
+}
+function thread(){
+ if(!source||!target)return "";
+ const a=places[source],b=places[target];
+ const curve="M"+a.x+" "+a.y+"Q"+((a.x+b.x)/2)+" "+(Math.min(a.y,b.y)-48)+" "+b.x+" "+b.y;
+ return '<path d="'+curve+'" fill="none" stroke="#071f2d" opacity=".8" stroke-width="5"/><path d="'+curve+'" fill="none" stroke="#ffbf61" stroke-width="2.5"/><path class="thread" d="'+curve+'" fill="none" stroke="#ffffdb" stroke-width="3.4" stroke-linecap="round"/>';
+}
+for(const k of ids){
+ const p=places[k],button=document.createElement("button");
+ button.className="point";button.id=k;
+ button.style.cssText="top:"+p.y/418*100+"%;left:"+p.x/440*100+"%;translate:-50% calc(-100% - 10px)";
+ button.onclick=()=>select(k);
+ $("field").appendChild(button);
+}
+function option(action,txt,cls="solid"){
+ return '<button data-act="'+action+'" class="'+cls+'">'+txt+'</button>';
+}
+function describe(v){
+ const s=state(v);
+ return s.ice?"Ice holds from bank to bank. Nell can walk across.":s.wheel?"The wheel turns. The ferry can carry Nell.":"The wheel needs "+(-v.wheel)+" more warmth to turn.";
+}
+function story(v){
+ const s=state(v),risk=risks(v);
+ if(ended){
+  const a=arrival(v);
+  return "<h2>"+a.title+"</h2><p>"+a.scene+'</p><p class="eyebrow" style="margin:4px 0 -5px">Word travels upriver</p><p class="inscription">'+a.report+'</p><div class="actions">'+option("begin","Try again","plain")+option("later","Months later →")+"</div>";
+ }
+ if(target){
+  const after=exchange(v,source,target,amount),max=capacity(v,source,target);
+  const pair=k=>'<span>'+places[k].label+' <b>'+number(v[k])+' → '+number(after[k])+'</b></span>';
+  const previewRisk=risks(after);
+  return '<div id="forecast">'+pair(source)+'<svg width="20" height="12" viewBox="0 0 20 12" fill="none" stroke="#f6cd85" stroke-width="1.6"><path d="M1 6H18L12 1M18 6L12 11"/></svg>'+pair(target)+'</div>'+
+   '<p class="call">'+describe(after)+'</p><p class="'+(previewRisk?'warn':'hint')+'">'+(previewRisk||"The bread and the guiding light are safe.")+'</p>'+
+   '<div class="actions"><div id="amount"><button data-act="less" aria-label="Less heat" '+(amount===1?"disabled":"")+'>−</button><output aria-label="Heat to move">'+amount+'</output><button data-act="more" aria-label="More heat" '+(amount===max?"disabled":"")+'>+</button></div>'+option("pass","Pass warmth")+'</div>';
+ }
+ if(source){
+  const p=places[source];
+  return "<h2>"+p.label+" · "+number(v[source])+"</h2><p>"+p.help+'</p><p class="inscription">'+(explain||"Tap a second place. Warmth goes from hotter to colder. You’ll see the result before you commit.")+"</p>";
+ }
+ if(s.route){
+  return "<h2>"+(s.ice?"The cut has frozen":"The wheel is free")+'</h2><p class="call">'+(s.ice?"Nell tests the ice with her boot. “That’ll hold.”":"Nell takes up her bag. The pilot has a hand on the rope.")+'</p><p class="'+(risk?'warn':'hint')+'">'+(risk||"Bread and beacon are safe.")+' You can still move heat.</p><div class="actions">'+option("cross",s.ice?"Send Nell across the ice":"Ring for the ferry")+"</div>";
+ }
+ if(remaining()===3){
+  return '<p class="eyebrow" style="margin:0">Greyhook · Midsummer</p><p class="call">“There’s a child coming on the far bank. And in the middle of June, the ferry’s frozen.”</p><p>Get Nell, the midwife, across before high tide.</p><p class="inscription">Tap two places to move warmth between them. The wheel turns at 0.</p>';
+ }
+ return "<h2>Nell is waiting</h2><p>"+describe(v)+' The water freezes at 0.</p><p class="'+(risk?'warn':'hint')+'">'+(risk||"The bread and the guiding light are safe.")+'</p><p class="inscription">Tap two places to move warmth.</p>';
+}
+function render(){
+ if(later){renderLater();return}
+ document.querySelector("h1").textContent="The last ferry";
+ $("art").setAttribute("aria-label","Greyhook ferry at dusk. Tap two places to draw a thread.");
+ for(const k of Object.keys(oldAnchor))$(k).hidden=true;
+ const v=current(),s=state(v);
+ $("art").className=["art",s.ice?"ice":"",s.wheel?"unlocked":"",s.light?"":"dark",s.bread?"":"coldOven",ended?s.route:""].join(" ");
+ $("field").hidden=ended;
+ for(const k of ids){
+  const el=$(k),p=places[k],chosen=source===k||target===k;
+  el.hidden=false;
+  el.className="point"+(k==="cut"||k==="wheel"?" cold":"")+(chosen?" chosen":"");
+  el.innerHTML='<span class="badge">'+p.label+' <b>'+number(v[k])+'</b></span><span class="anchor"></span>';
+  el.setAttribute("aria-label",p.label+" "+v[k]+". "+p.help);
+  el.setAttribute("aria-pressed",String(chosen));
+ }
+ $("threads").innerHTML=thread();
+ $("time").textContent=ended?"Greyhook · The next morning":remaining()+(remaining()===1?" beat":" beats")+" to high tide";
+ $("beats").innerHTML=ended?"":Array.from({length:3},(_,i)=>'<i class="'+(i<remaining()?"full":"")+'"></i>').join("");
+ $("undo").textContent=source?"Cancel":ended?"Go back":"Undo";
+ $("undo").hidden=!source&&!ended&&remaining()===3;
+ $("story").innerHTML=story(v);
+}
+$("story").onclick=event=>{
+ const action=event.target.closest("button")?.dataset.act;
+ if(action==="begin")begin();
+ if(action==="later")revisit();
+ if(action==="family"||action==="single"){all=action==="family";render()}
+ if(action==="ring"&&later&&source&&target)ring();
+ if(action==="pass")commit();
+ if(action==="cross"&&state(current()).route)finish();
+ if((action==="less"||action==="more")&&source&&target){
+  amount=Math.min(capacity(current(),source,target),Math.max(1,amount+(action==="less"?-1:1)));
+  render();
+  $("story").querySelector('[data-act="'+action+'"]:not(:disabled)')?.focus({preventScroll:true});
+ }
+};
+// The second visit asks what the whole object used to be.
+// Only this part of the small study is scripted to the seven towers.
+const oldAnchor={
+ bell:{label:"Bell",x:106,y:230,info:"The seven bell clappers came from one bronze anchor. Where should their sound go?"},
+ sand:{label:"Sand",x:209,y:379,info:"The dry bank can swallow a great vibration. Tap the source of the toll."},
+ drum:{label:"Drum",x:313,y:267,info:"Even a whisper on this bronze drum carries across Greyhook. Tap the source of the toll."}
+};
+const towers=[[148,201],[170,211],[191,218],[215,220],[238,206],[262,205]];
+for(const [k,p] of Object.entries(oldAnchor)){
+ const button=document.createElement("button");
+ button.id=k;button.className="point";button.hidden=true;
+ button.style.cssText="top:"+p.y/418*100+"%;left:"+p.x/440*100+"%;translate:-50% calc(-100% - 10px)";
+ button.innerHTML='<span class="badge">'+p.label+'</span><span class="anchor"></span>';
+ button.onclick=()=>{
+  if(!later||result)return;
+  if(k==="bell")source=source?null:k;
+  else target=target===k?null:k;
+  chime(k==="bell"?523:k==="drum"?196:294);
+  render();
+ };
+ $("field").appendChild(button);
+}
+function revisit(){
+ clearSelection();later=true;all=false;result=null;$("pulse").replaceChildren();store();render();
+}
+function localHelp(){
+ const s=state(current());
+ if(!s.bread||!s.light||!s.route)return "";
+ return s.ice?"fear":"trust";
+}
+function ring(){
+ result={receiver:target,all};
+ store();render();
+ if(target==="drum")chime(all?98:147,2);
+ if(!all)for(let i=0;i<6;i++)chime([392,330,493,294,440,370][i],1.35,.17*i);
+ if(all&&target==="sand")chime(65,.42);
+}
+function report(){
+ const {receiver,all:whole}=result,muffled=receiver==="sand",help=localHelp();
+ const open=muffled||!!help;
+ const count=(whole?6:0)+Number(open);
+ const local=muffled?"The sand jumps once. A child at the rail sees the clapper strike and hears only water.":
+   help==="trust"?"The drum booms. The pilot puts a hand on the brake. “I know this one. Give them another minute.”":
+   help==="fear"?"The drum roars. The watchman remembers the night you froze the cut. His hand stays well away from the lever.":
+   "The drum rolls like thunder. Nobody at Greyhook will risk disobeying the curfew for you. The gate shuts.";
+ return {open,title:count===7?"All seven boats come home":count===0?"Seven gates close":count===1?"One light comes home":"Six lights come home",
+         scene:local,report:whole?"Six towers on the horizon swing in perfect silence. Six crews row straight through their gates.":"Across the reach six bells answer. Six crews must spend the night outside the gates."};
+}
+function laterStory(){
+ if(result){
+  const a=report();
+  return "<h2>"+a.title+"</h2><p>"+a.scene+'</p><p class="inscription">'+a.report+'</p><div class="actions">'+option("begin","First visit","plain")+option("later","Try the toll again")+"</div>";
+ }
+ if(source&&target){
+  const receiver=target==="sand"?"Sand absorbs the toll.":"The drum sounds the toll here.";
+  return '<div id="size"><button data-act="single" aria-pressed="'+!all+'">One bell</button><button data-act="family" aria-pressed="'+all+'">Whole casting</button></div><p class="call">'+
+   (all?"Seven clappers cut from one anchor.":"Only the Greyhook bell goes quiet.")+'</p><p class="hint">'+receiver+(all?"":" The other six still ring.")+'</p><div class="actions">'+option("ring","Divert the sound")+"</div>";
+ }
+ if(source||target)return '<h2>'+oldAnchor[source||target].label+'</h2><p>'+oldAnchor[source||target].info+'</p><p class="inscription">A vibration leaves one place and arrives in another.</p>';
+ const first=localHelp()==="trust"?"The pilot recognizes you. “I’ll keep this gate open for you.”":localHelp()==="fear"?"The watchman steps aside. He remembers what you did to the river.":"The crew remembers the last crossing. Nobody offers you a favor.";
+ return '<p class="eyebrow" style="margin:0">Greyhook · Months later</p><p class="call">Seven boats are still out. At each lock, the watch will close the gate when they hear the curfew bell.</p><p>'+first+'</p><p class="inscription">Tap the bell and a place to send its sound.</p>';
+}
+function renderLater(){
+ document.querySelector("h1").textContent="Seven bells";
+ $("art").className="art return unlocked"+(result?" heard":"");
+ $("art").setAttribute("aria-label","Greyhook, months later. Six distant bell towers, the quay bell, a bronze drum and the sand bank.");
+ $("field").hidden=!!result;
+ for(const k of ids)$(k).hidden=true;
+ for(const k of Object.keys(oldAnchor)){
+  const el=$(k),chosen=k===source||k===target;
+  el.hidden=false;
+  el.className="point"+(chosen?" chosen":"");
+  el.setAttribute("aria-pressed",String(chosen));
+ }
+ const illuminated=result?result.all:source&&target&&all;
+ draw("farBells",6,i=>{
+  const [x,y]=towers[i];
+  const sound=result&&!result.all?'<circle class="reverberate" cy="-26" r="16" stroke="#ffe8b5" fill="none"/>':"";
+  return '<g transform="translate('+x+' '+y+')" class="'+(illuminated?"marked":"")+'">'+sound+
+   '<path d="M-7 5V-28H7V5Z" fill="#123244"/><path d="M-10-28L0-43 10-28Z" fill="#102a3a" stroke="#659799"/><path d="M-4-17V-23Q0-30 4-23V-17Z" fill="'+(illuminated?"#ffcf75":"#a6c4c5")+'"/></g>';
+ });
+ draw("routes",6,i=>{
+  const arrives=result?.all;
+  return '<g transform="translate('+(130+24*i)+' '+(arrives?238+i%2*6:226+i%2*5)+')"><g class="'+(arrives?"passage":"")+'"><path d="M-9 0H9L4 5H-5Z" fill="#132636"/><circle cy="-2" r="1.8" fill="#ffda86"/><circle cy="-2" r="10" fill="url(#lit)"/></g></g>';
+ });
+ let paths="";
+ if(target&&source&&!result){
+  const end=oldAnchor[target];
+  for(const [x,y] of all?[[106,230],...towers.map(([x,y])=>[x,y-20])]:[[106,230]]){
+   const d="M"+x+" "+y+"Q"+x+" "+(end.y-14)+" "+end.x+" "+end.y;
+   paths+='<path fill="none" stroke="#fbcb7a" stroke-width="1.5" d="'+d+'"/><path class="thread" d="'+d+'" fill="none" stroke="#fff9ce" stroke-width="3"/>';
+  }
+ }
+ $("threads").innerHTML=paths;
+ if(result){
+  const a=oldAnchor[result.receiver],sand=result.receiver==="sand";
+  $("wave").innerHTML='<ellipse class="reverberate" cx="'+a.x+'" cy="'+a.y+'" rx="'+(result.all?53:28)+'" ry="'+(sand?9:31)+'" fill="none" stroke="#ffdd91" stroke-width="1.4"/>';
+  if(report().open)$("art").classList.add("sail");
+ }
+ $("beats").innerHTML=result?"":'<i class="full"></i>';
+ $("time").textContent=result?"After the curfew":"1 beat to curfew";
+ $("undo").hidden=false;
+ $("undo").textContent=result?"Go back":source||target?"Cancel":"First outcome";
+ $("story").innerHTML=laterStory();
+}
+restore();render();
+</script>
+</body>
+</html>

@@ -1,3 +1,18 @@
+# Where Winter Goes
+
+Play the two-scene prototype at Greyhook. Start with **The Last Ferry** and choose **Months later** after your first crossing to play **Seven Bells**.
+
+- [Android APK](https://github.com/maccam912/magic_action/releases/latest/download/Where-Winter-Goes-Android.apk) · Installs separately from Vesperwake. Play in portrait with an up-to-date Android System WebView.
+- [Offline browser download](https://github.com/maccam912/magic_action/releases/latest/download/Where-Winter-Goes.html) · Save the HTML file and open it in a browser.
+- [Game design and campaign](docs/where-winter-goes/README.md) · The full campaign is in design.
+
+To test from source, open `docs/where-winter-goes/the-last-ferry.html` directly. Run `node docs/where-winter-goes/check-crossing.mjs` to check every three-move sequence. The Android build packages the same file and uses the same release number. The build script needs JDK 17, the Android 36 platform, build tools 36.1.0 and `ANDROID_HOME`. It produces an unsigned APK.
+
+```sh
+mkdir -p build
+bash tools/winter-android/build.sh 1 0.1.1 "$PWD/build/Where-Winter-Goes-Android.apk"
+```
+
 # Vesperwake
 
 A solo, real-time spellcraft RPG for Android and desktop. Ascend a drowned cathedral city, break the seals and end the bishop’s vigil. Six winding districts hold 64 named places, 13 springs and six guardians. Clear the campaign to unlock Higher Tide, a harder return journey with your current build.
@@ -60,7 +75,7 @@ Settings include 30, 60 and 120 FPS limits, three camera distances, 3D resolutio
 
 ## Build from source
 
-Use Godot 4.7.2 with matching export templates and Git LFS. The checked-in scene, models and audio are ready for the editor. Blender and ElevenLabs are only needed to recreate assets.
+Use Godot 4.7.2 with matching export templates and Git LFS. The combined checks also use Node.js for the ferry prototype. The checked-in scene, models and audio are ready for the editor. Blender and ElevenLabs are only needed to recreate assets.
 
 ```sh
 git lfs install

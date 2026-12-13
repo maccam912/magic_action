@@ -12,12 +12,14 @@ signer="$ANDROID_HOME/build-tools/36.1.0/apksigner"
 for directory in build/releases/*; do
     (
         cd "$directory"
-        apk=Vesperwake-Android.apk
-        "$signer" sign --v4-signing-enabled false --ks "$keystore" \
-            --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEY_PASSWORD \
-            --key-pass env:ANDROID_KEY_PASSWORD "$apk"
-        "$signer" verify --verbose "$apk"
-        sha256sum "$apk" Vesperwake-Linux-x64.tar.gz Vesperwake-Windows-x64.zip Vesperwake-macOS.zip > checksums.tmp
+        apks=(Where-Winter-Goes-Android.apk Vesperwake-Android.apk)
+        for apk in "${apks[@]}"; do
+            "$signer" sign --v4-signing-enabled false --ks "$keystore" \
+                --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEY_PASSWORD \
+                --key-pass env:ANDROID_KEY_PASSWORD "$apk"
+            "$signer" verify --verbose "$apk"
+        done
+        sha256sum "${apks[@]}" Where-Winter-Goes.html Vesperwake-Linux-x64.tar.gz Vesperwake-Windows-x64.zip Vesperwake-macOS.zip > checksums.tmp
         mv checksums.tmp SHA256SUMS.txt
     )
 done

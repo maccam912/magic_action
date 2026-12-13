@@ -1,0 +1,9 @@
+<resources>
+    <color name="quay">#0B1D26</color>
+    <style name="Winter" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/quay</item>
+        <item name="android:statusBarColor">@color/quay</item>
+        <item name="android:navigationBarColor">@color/quay</item>
+        <item name="android:colorAccent">#F6CD85</item>
+    </style>
+</resources>
